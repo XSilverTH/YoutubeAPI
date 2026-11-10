@@ -42,7 +42,9 @@ internal sealed partial class InnerTubeSession : IDisposable
             {
                 UseCookies = false,
                 AutomaticDecompression = DecompressionMethods.All,
-                AllowAutoRedirect = true
+                AllowAutoRedirect = true,
+                PooledConnectionIdleTimeout = TimeSpan.FromSeconds(30),
+                MaxConnectionsPerServer = 6
             };
             HttpClient = new HttpClient(handler, true);
             _ownsHttpClient = true;
