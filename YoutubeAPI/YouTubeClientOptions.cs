@@ -49,4 +49,15 @@ public sealed class YouTubeClientOptions
     ///     Gets the time provider used for timestamp calculations. Defaults to <see cref="TimeProvider.System" />.
     /// </summary>
     public TimeProvider TimeProvider { get; init; } = TimeProvider.System;
+
+    /// <summary>
+    ///     Gets the optional file path used to persist InnerTube bootstrap metadata across process launches.
+    /// </summary>
+    public string? BootstrapCacheFilePath { get; init; }
+
+    /// <summary>
+    ///     Gets the optional time-to-live for persisted bootstrap metadata. Defaults to 12 hours when
+    ///     <see cref="BootstrapCacheFilePath" /> is set.
+    /// </summary>
+    public TimeSpan? BootstrapCacheTtl { get; init; }
 }

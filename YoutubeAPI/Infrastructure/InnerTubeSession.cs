@@ -9,6 +9,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using System.Text.Unicode;
 using YoutubeAPI.Exceptions;
@@ -33,6 +34,8 @@ internal sealed partial class InnerTubeSession : IDisposable
     private const int MaxPooledBufferWriters = 16;
     private const int MaxRetainedBufferCapacity = 64 * 1024;
     private static readonly TimeSpan BootstrapCacheTtl = TimeSpan.FromMinutes(15);
+    private static readonly TimeSpan DefaultPersistentBootstrapCacheTtl = TimeSpan.FromHours(12);
+    private static readonly Lock DiskBootstrapLock = new();
     private static readonly TimeSpan ProfileCacheTtl = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan VideoEndpointCacheTtl = TimeSpan.FromSeconds(20);
     private static readonly TimeSpan ChannelIdCacheTtl = TimeSpan.FromMinutes(15);
@@ -153,14 +156,166 @@ internal sealed partial class InnerTubeSession : IDisposable
         return _bootstrapCache.GetOrAddAsync(
             _bootstrapKey,
             Options.TimeProvider,
-            () => FetchBootstrapInfoAsync(CancellationToken.None),
+            () => ResolveBootstrapInfoAsync(CancellationToken.None),
             cancellationToken);
     }
 
     public void InvalidateBootstrap()
     {
         _bootstrapCache.Invalidate(_bootstrapKey);
+        RemovePersistedBootstrapInfo();
     }
+
+    private async Task<(BootstrapInfo Value, bool ShouldCache)> ResolveBootstrapInfoAsync(
+        CancellationToken cancellationToken)
+    {
+        if (TryLoadPersistedBootstrapInfo() is { } persisted)
+            return (persisted, true);
+
+        var fetched = await FetchBootstrapInfoAsync(cancellationToken).ConfigureAwait(false);
+        if (fetched.ShouldCache)
+            PersistBootstrapInfo(fetched.Value);
+
+        return fetched;
+    }
+
+    private BootstrapInfo? TryLoadPersistedBootstrapInfo()
+    {
+        var cachePath = Options.BootstrapCacheFilePath;
+        if (string.IsNullOrWhiteSpace(cachePath))
+            return null;
+
+        var ttl = Options.BootstrapCacheTtl ?? DefaultPersistentBootstrapCacheTtl;
+        if (ttl <= TimeSpan.Zero)
+            return null;
+
+        var now = Options.TimeProvider.GetUtcNow();
+        var serializedKey = SerializeBootstrapKey(_bootstrapKey);
+
+        lock (DiskBootstrapLock)
+        {
+            var entries = ReadBootstrapEntries(cachePath);
+            if (entries is null || !entries.TryGetValue(serializedKey, out var entry))
+                return null;
+
+            if (now - entry.CachedAtUtc >= ttl ||
+                string.IsNullOrWhiteSpace(entry.ApiKey) ||
+                string.IsNullOrWhiteSpace(entry.ClientVersion))
+                return null;
+
+            return new BootstrapInfo(entry.ApiKey, entry.ClientVersion, entry.VisitorData);
+        }
+    }
+
+    private void PersistBootstrapInfo(BootstrapInfo info)
+    {
+        var cachePath = Options.BootstrapCacheFilePath;
+        if (string.IsNullOrWhiteSpace(cachePath))
+            return;
+
+        var ttl = Options.BootstrapCacheTtl ?? DefaultPersistentBootstrapCacheTtl;
+        if (ttl <= TimeSpan.Zero)
+            return;
+
+        var now = Options.TimeProvider.GetUtcNow();
+        var serializedKey = SerializeBootstrapKey(_bootstrapKey);
+
+        lock (DiskBootstrapLock)
+        {
+            var entries = ReadBootstrapEntries(cachePath)
+                          ?? new Dictionary<string, PersistedBootstrapEntry>(StringComparer.Ordinal);
+
+            foreach (var existingKey in entries.Keys.ToArray())
+            {
+                if (now - entries[existingKey].CachedAtUtc >= ttl)
+                    entries.Remove(existingKey);
+            }
+
+            entries[serializedKey] = new PersistedBootstrapEntry(
+                info.ApiKey,
+                info.ClientVersion,
+                info.VisitorData,
+                now);
+
+            WriteBootstrapEntriesAtomically(cachePath, entries);
+        }
+    }
+
+    private void RemovePersistedBootstrapInfo()
+    {
+        var cachePath = Options.BootstrapCacheFilePath;
+        if (string.IsNullOrWhiteSpace(cachePath))
+            return;
+
+        var serializedKey = SerializeBootstrapKey(_bootstrapKey);
+        lock (DiskBootstrapLock)
+        {
+            var entries = ReadBootstrapEntries(cachePath);
+            if (entries is null || !entries.Remove(serializedKey))
+                return;
+
+            WriteBootstrapEntriesAtomically(cachePath, entries);
+        }
+    }
+
+    private static Dictionary<string, PersistedBootstrapEntry>? ReadBootstrapEntries(string cachePath)
+    {
+        try
+        {
+            if (!File.Exists(cachePath))
+                return null;
+
+            using var stream = new FileStream(cachePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            return JsonSerializer.Deserialize(
+                stream,
+                BootstrapCacheJsonContext.Default.DictionaryStringPersistedBootstrapEntry);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static void WriteBootstrapEntriesAtomically(
+        string cachePath,
+        Dictionary<string, PersistedBootstrapEntry> entries)
+    {
+        try
+        {
+            var directory = Path.GetDirectoryName(cachePath);
+            if (!string.IsNullOrEmpty(directory))
+                Directory.CreateDirectory(directory);
+
+            var tempPath = Path.Combine(
+                directory ?? Directory.GetCurrentDirectory(),
+                $".{Path.GetFileName(cachePath)}.{Guid.NewGuid():N}.tmp");
+            try
+            {
+                using (var writeStream = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    JsonSerializer.Serialize(
+                        writeStream,
+                        entries,
+                        BootstrapCacheJsonContext.Default.DictionaryStringPersistedBootstrapEntry);
+                    writeStream.Flush(true);
+                }
+
+                File.Move(tempPath, cachePath, true);
+            }
+            finally
+            {
+                if (File.Exists(tempPath))
+                    File.Delete(tempPath);
+            }
+        }
+        catch
+        {
+            // Best-effort persistent cache; never fail YouTube requests on disk cache I/O errors.
+        }
+    }
+
+    private static string SerializeBootstrapKey(BootstrapCacheKey key) =>
+        $"{key.Language}|{key.Region}|{key.VisitorData}|{key.AuthUser}|{key.PageId}|{key.AuthIdentityHash}";
 
     private async Task<(BootstrapInfo Value, bool ShouldCache)> FetchBootstrapInfoAsync(
         CancellationToken cancellationToken)
@@ -1060,3 +1215,12 @@ internal sealed partial class InnerTubeSession : IDisposable
 }
 
 internal sealed record BootstrapInfo(string ApiKey, string ClientVersion, string? VisitorData);
+
+internal sealed record PersistedBootstrapEntry(
+    string ApiKey,
+    string ClientVersion,
+    string? VisitorData,
+    DateTimeOffset CachedAtUtc);
+
+[JsonSerializable(typeof(Dictionary<string, PersistedBootstrapEntry>))]
+internal sealed partial class BootstrapCacheJsonContext : JsonSerializerContext;
