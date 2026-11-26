@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net;
+using System.Security.Cryptography;
 using System.Text;
 using YoutubeAPI.Exceptions;
 
@@ -11,10 +12,15 @@ namespace YoutubeAPI;
 public sealed class YouTubeCookieAuthentication
 {
     private readonly Cookie[] _cookies;
+    private readonly string? _sapisid;
+    private readonly string? _secure3Papisid;
+    private string? _authIdentityHash;
 
     private YouTubeCookieAuthentication(Cookie[] cookies)
     {
         _cookies = cookies;
+        _sapisid = FindAuthenticationCookie(cookies, "SAPISID")?.Value;
+        _secure3Papisid = FindAuthenticationCookie(cookies, "__Secure-3PAPISID")?.Value;
     }
 
     /// <summary>
@@ -40,18 +46,64 @@ public sealed class YouTubeCookieAuthentication
 
     internal IReadOnlyList<Cookie> InternalCookies => _cookies;
 
-    internal string? Sapisid =>
-        FindAuthenticationCookie("SAPISID")?.Value;
+    internal string? Sapisid => _sapisid;
 
-    internal string? Secure3Papisid =>
-        FindAuthenticationCookie("__Secure-3PAPISID")?.Value;
+    internal string? Secure3Papisid => _secure3Papisid;
 
-    private Cookie? FindAuthenticationCookie(string name)
+    internal string AuthIdentityHash => _authIdentityHash ??= ComputeAuthIdentityHash(_cookies);
+
+    private static Cookie? FindAuthenticationCookie(Cookie[] cookies, string name)
     {
-        return _cookies.FirstOrDefault(c =>
-            c.Name.Equals(name, StringComparison.OrdinalIgnoreCase) &&
-            !string.IsNullOrEmpty(c.Value) &&
-            IsYouTubeDomain(c.Domain));
+        foreach (var c in cookies)
+        {
+            if (c.Name.Equals(name, StringComparison.OrdinalIgnoreCase) &&
+                !string.IsNullOrEmpty(c.Value) &&
+                IsYouTubeDomain(c.Domain))
+                return c;
+        }
+
+        return null;
+    }
+
+    private static string ComputeAuthIdentityHash(Cookie[] cookies)
+    {
+        if (cookies.Length == 0)
+            return "anon";
+
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        Span<byte> separator = [(byte)'\n'];
+        foreach (var cookie in cookies)
+        {
+            AppendUtf8(hash, cookie.Domain);
+            hash.AppendData(separator);
+            AppendUtf8(hash, cookie.Path);
+            hash.AppendData(separator);
+            AppendUtf8(hash, cookie.Name);
+            hash.AppendData(separator);
+            AppendUtf8(hash, cookie.Value);
+            hash.AppendData(separator);
+        }
+
+        Span<byte> digest = stackalloc byte[32];
+        hash.TryGetHashAndReset(digest, out _);
+        return Convert.ToHexString(digest);
+    }
+
+    private static void AppendUtf8(IncrementalHash hash, string? value)
+    {
+        if (string.IsNullOrEmpty(value))
+            return;
+
+        var maxBytes = Encoding.UTF8.GetMaxByteCount(value.Length);
+        if (maxBytes <= 512)
+        {
+            Span<byte> buffer = stackalloc byte[maxBytes];
+            var written = Encoding.UTF8.GetBytes(value, buffer);
+            hash.AppendData(buffer[..written]);
+            return;
+        }
+
+        hash.AppendData(Encoding.UTF8.GetBytes(value));
     }
 
     private static bool IsYouTubeDomain(string? domain)

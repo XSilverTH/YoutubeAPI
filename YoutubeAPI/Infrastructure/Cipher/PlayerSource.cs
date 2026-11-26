@@ -32,6 +32,9 @@ internal sealed partial class PlayerSource(string content)
     [GeneratedRegex(@"[$_\w]+\.([$_\w]+)\([$_\w]+\)")]
     private static partial Regex StatementNoIndexRegex();
 
+    [GeneratedRegex(@"var\s+([$_\w]+)\s*=\s*\{.*?\};", RegexOptions.Singleline)]
+    private static partial Regex CipherDefinitionRegex();
+
     public string Content => content;
 
     public CipherManifest? CipherManifest => ExtractCipherManifest();
@@ -56,12 +59,18 @@ internal sealed partial class PlayerSource(string content)
             return null;
 
         var cipherContainerName = cipherContainerMatch.Groups[1].Value;
-        var definitionPattern = @"var\s+" + Regex.Escape(cipherContainerName) + @"\s*=\s*\{.*?\};";
-        var definitionMatch = Regex.Match(content, definitionPattern, RegexOptions.Singleline);
-        if (!definitionMatch.Success)
-            return null;
+        string? cipherDefinition = null;
+        foreach (Match candidate in CipherDefinitionRegex().Matches(content))
+        {
+            if (candidate.Groups[1].ValueSpan.SequenceEqual(cipherContainerName))
+            {
+                cipherDefinition = candidate.Value;
+                break;
+            }
+        }
 
-        var cipherDefinition = definitionMatch.Value;
+        if (cipherDefinition is null)
+            return null;
         var swapMatch = SwapFuncRegex().Match(cipherDefinition);
         var swapFuncName = swapMatch.Success ? swapMatch.Groups[1].Value : null;
 

@@ -242,11 +242,19 @@ internal static partial class InnerTubeElement
 
         public string? FindBrowseId()
         {
-            if (element.ValueKind == JsonValueKind.Array)
+            return FindBrowseIdCore(element, 0);
+        }
+
+        private static string? FindBrowseIdCore(JsonElement node, int depth)
+        {
+            if (depth > 16)
+                return null;
+
+            if (node.ValueKind == JsonValueKind.Array)
             {
-                foreach (var item in element.EnumerateArray())
+                foreach (var item in node.EnumerateArray())
                 {
-                    var result = item.FindBrowseId();
+                    var result = FindBrowseIdCore(item, depth + 1);
                     if (!string.IsNullOrWhiteSpace(result))
                         return result;
                 }
@@ -254,39 +262,45 @@ internal static partial class InnerTubeElement
                 return null;
             }
 
-            if (element.ValueKind != JsonValueKind.Object)
+            if (node.ValueKind != JsonValueKind.Object)
                 return null;
 
-            if (element.TryGetProperty("browseEndpoint", out var browseEndpoint))
+            if (node.TryGetProperty("browseEndpoint", out var browseEndpoint))
             {
                 if (browseEndpoint.TryGetProperty("browseId", out var browseId) &&
                     browseId.ValueKind == JsonValueKind.String &&
                     !string.IsNullOrWhiteSpace(browseId.GetString()) &&
                     ChannelId.TryParse(browseId.GetString(), out var channelId))
-                {
                     return channelId.Value;
-                }
 
                 if (browseEndpoint.TryGetProperty("canonicalBaseUrl", out var canonicalBaseUrl) &&
                     canonicalBaseUrl.ValueKind == JsonValueKind.String &&
                     !string.IsNullOrWhiteSpace(canonicalBaseUrl.GetString()) &&
                     ChannelId.TryParse(canonicalBaseUrl.GetString(), out var channelIdFromUrl))
-                {
                     return channelIdFromUrl.Value;
-                }
             }
 
-            if (element.TryGetProperty("channelId", out var directChannelId) &&
+            if (node.TryGetProperty("channelId", out var directChannelId) &&
                 directChannelId.ValueKind == JsonValueKind.String &&
                 !string.IsNullOrWhiteSpace(directChannelId.GetString()) &&
                 ChannelId.TryParse(directChannelId.GetString(), out var channelIdFromProp))
-            {
                 return channelIdFromProp.Value;
+
+            foreach (var propName in BrowseIdTraversalProperties)
+            {
+                if (!node.TryGetProperty(propName, out var child))
+                    continue;
+
+                var result = FindBrowseIdCore(child, depth + 1);
+                if (!string.IsNullOrWhiteSpace(result))
+                    return result;
             }
 
-            foreach (var property in element.EnumerateObject())
+            if (node.TryGetProperty("title", out var title) &&
+                title.ValueKind == JsonValueKind.Object &&
+                title.TryGetProperty("runs", out var titleRuns))
             {
-                var result = property.Value.FindBrowseId();
+                var result = FindBrowseIdCore(titleRuns, depth + 1);
                 if (!string.IsNullOrWhiteSpace(result))
                     return result;
             }
@@ -294,6 +308,47 @@ internal static partial class InnerTubeElement
             return null;
         }
     }
+
+    private static readonly string[] BrowseIdTraversalProperties =
+    [
+        "navigationEndpoint",
+        "endpoint",
+        "serviceEndpoint",
+        "onTap",
+        "innertubeCommand",
+        "commandContext",
+        "rendererContext",
+        "ownerText",
+        "longBylineText",
+        "shortBylineText",
+        "runs",
+        "channelThumbnailSupportedRenderers",
+        "channelThumbnailWithLinkRenderer",
+        "avatar",
+        "decoratedAvatarViewModel",
+        "avatarViewModel",
+        "videoOwnerRenderer",
+        "metadata",
+        "lockupMetadataViewModel",
+        "contentMetadataViewModel",
+        "metadataRows",
+        "metadataParts",
+        "showDialogCommand",
+        "panelLoadingStrategy",
+        "inlineContent",
+        "dialogViewModel",
+        "customContent",
+        "listViewModel",
+        "listItems",
+        "listItemViewModel",
+        "header",
+        "pageHeaderRenderer",
+        "content",
+        "pageHeaderViewModel",
+        "c4TabbedHeaderRenderer",
+        "carouselHeaderRenderer",
+        "channelMetadataRenderer"
+    ];
 
     public static TimeSpan? ParseDuration(string? durationText)
     {
@@ -451,12 +506,12 @@ internal static partial class InnerTubeElement
     }
 
     /// <summary>
-    ///     Parses viewer-specific watch progress and saved resume state from any InnerTube response shape.
+    ///     Parses viewer-specific watch progress and saved resume state from known InnerTube renderer paths.
     /// </summary>
     public static VideoPlaybackProgress? ParsePlaybackProgress(JsonElement element)
     {
         var state = new PlaybackProgressState();
-        CollectPlaybackProgress(element, state);
+        CollectTargetedPlaybackProgress(element, ref state);
 
         if (!state.WatchedPercent.HasValue && !state.ResumePosition.HasValue && !state.IsCompleted)
             return null;
@@ -469,13 +524,148 @@ internal static partial class InnerTubeElement
             state.IsCompleted || watchedFraction >= 1);
     }
 
-    private static void CollectPlaybackProgress(JsonElement element, PlaybackProgressState state,
+    private static void CollectTargetedPlaybackProgress(
+        JsonElement element,
+        ref PlaybackProgressState state,
         bool allowWatchEndpointStartTime = false)
     {
         if (element.ValueKind == JsonValueKind.Array)
         {
             foreach (var child in element.EnumerateArray())
-                CollectPlaybackProgress(child, state, allowWatchEndpointStartTime);
+                CollectPlaybackProgressSubtree(child, ref state, allowWatchEndpointStartTime);
+            return;
+        }
+
+        if (element.ValueKind != JsonValueKind.Object)
+            return;
+
+        CheckTopLevelProgressProperties(element, ref state, allowWatchEndpointStartTime);
+
+        if (element.TryGetProperty("lockupViewModel", out var lockup))
+            CollectTargetedPlaybackProgress(lockup, ref state, allowWatchEndpointStartTime);
+
+        if (element.TryGetProperty("thumbnailOverlays", out var thumbnailOverlays))
+            CollectPlaybackProgressSubtree(thumbnailOverlays, ref state, false);
+
+        if (element.TryGetProperty("overlays", out var overlays))
+            CollectPlaybackProgressSubtree(overlays, ref state, false);
+
+        if (element.TryGetProperty("contentImage", out var contentImage) &&
+            contentImage.ValueKind == JsonValueKind.Object &&
+            contentImage.TryGetProperty("thumbnailViewModel", out var contentThumbVm) &&
+            contentThumbVm.ValueKind == JsonValueKind.Object)
+        {
+            if (contentThumbVm.TryGetProperty("overlays", out var contentOverlays))
+                CollectPlaybackProgressSubtree(contentOverlays, ref state, false);
+            if (contentThumbVm.TryGetProperty("thumbnailOverlays", out var contentThumbOverlays))
+                CollectPlaybackProgressSubtree(contentThumbOverlays, ref state, false);
+        }
+
+        if (element.TryGetProperty("thumbnail", out var thumbnail) &&
+            thumbnail.ValueKind == JsonValueKind.Object &&
+            thumbnail.TryGetProperty("thumbnailViewModel", out var thumbVm) &&
+            thumbVm.ValueKind == JsonValueKind.Object)
+        {
+            if (thumbVm.TryGetProperty("overlays", out var thumbOverlays))
+                CollectPlaybackProgressSubtree(thumbOverlays, ref state, false);
+            if (thumbVm.TryGetProperty("thumbnailOverlays", out var thumbThumbOverlays))
+                CollectPlaybackProgressSubtree(thumbThumbOverlays, ref state, false);
+        }
+
+        if (element.TryGetProperty("playbackContext", out var playbackContext))
+            CollectPlaybackProgressSubtree(playbackContext, ref state, false);
+
+        if (element.TryGetProperty("navigationEndpoint", out var navEndpoint))
+            CollectWatchEndpointProgress(navEndpoint, ref state);
+
+        if (element.TryGetProperty("currentVideoEndpoint", out var currentEndpoint))
+            CollectWatchEndpointProgress(currentEndpoint, ref state);
+
+        if (element.TryGetProperty("watchEndpoint", out var watchEndpoint))
+            CollectPlaybackProgressSubtree(watchEndpoint, ref state, allowWatchEndpointStartTime: true);
+
+        if (element.TryGetProperty("rendererContext", out var rendererContext) &&
+            rendererContext.ValueKind == JsonValueKind.Object &&
+            rendererContext.TryGetProperty("commandContext", out var cmdContext) &&
+            cmdContext.ValueKind == JsonValueKind.Object &&
+            cmdContext.TryGetProperty("onTap", out var onTap) &&
+            onTap.ValueKind == JsonValueKind.Object &&
+            onTap.TryGetProperty("innertubeCommand", out var itc))
+            CollectWatchEndpointProgress(itc, ref state);
+
+        if (element.TryGetProperty("playerOverlayRenderer", out var playerOverlay))
+            CollectPlaybackProgressSubtree(playerOverlay, ref state, false);
+
+        if (element.TryGetProperty("thumbnailOverlayResumePlaybackRenderer", out var resumeOverlay))
+            CollectPlaybackProgressSubtree(resumeOverlay, ref state, false);
+
+        if (element.TryGetProperty("thumbnailOverlayPlaybackStatusRenderer", out var statusOverlay))
+            CollectPlaybackProgressSubtree(statusOverlay, ref state, false);
+
+        if (element.TryGetProperty("thumbnailBottomOverlayViewModel", out var bottomOverlay))
+            CollectPlaybackProgressSubtree(bottomOverlay, ref state, false);
+
+        if (element.TryGetProperty("thumbnailOverlayProgressBarViewModel", out var progressBarOverlay))
+            CollectPlaybackProgressSubtree(progressBarOverlay, ref state, false);
+
+        if (element.TryGetProperty("contentPlaybackContext", out var contentPlaybackContext))
+            CollectPlaybackProgressSubtree(contentPlaybackContext, ref state, false);
+    }
+
+    private static void CollectWatchEndpointProgress(JsonElement endpoint, ref PlaybackProgressState state)
+    {
+        if (endpoint.ValueKind != JsonValueKind.Object)
+            return;
+
+        if (endpoint.TryGetProperty("watchEndpoint", out var watchEndpoint))
+            CollectPlaybackProgressSubtree(watchEndpoint, ref state, allowWatchEndpointStartTime: true);
+        else
+            CheckTopLevelProgressProperties(endpoint, ref state, allowWatchEndpointStartTime: true);
+    }
+
+    private static void CheckTopLevelProgressProperties(
+        JsonElement element,
+        ref PlaybackProgressState state,
+        bool allowWatchEndpointStartTime)
+    {
+        if (element.TryGetProperty("percentDurationWatched", out var pdw))
+            state.SetWatchedPercent(ParseFiniteNumber(pdw), 3);
+        if (element.TryGetProperty("percentWatched", out var pw))
+            state.SetWatchedPercent(ParseFiniteNumber(pw), 3);
+        if (element.TryGetProperty("watchedPercent", out var wp))
+            state.SetWatchedPercent(ParseFiniteNumber(wp), 3);
+        if (element.TryGetProperty("startPercent", out var sp))
+            state.SetWatchedPercent(ParseFiniteNumber(sp), 2);
+        if (element.TryGetProperty("endPercent", out var ep))
+            state.SetWatchedPercent(ParseFiniteNumber(ep), 1);
+
+        if ((element.TryGetProperty("isWatched", out var iw) && iw.ValueKind == JsonValueKind.True) ||
+            (element.TryGetProperty("isCompleted", out var ic) && ic.ValueKind == JsonValueKind.True))
+            state.IsCompleted = true;
+
+        if (element.TryGetProperty("watchState", out var ws) &&
+            ws.ValueKind == JsonValueKind.String &&
+            ws.GetString()?.Contains("COMPLETE", StringComparison.OrdinalIgnoreCase) == true)
+            state.IsCompleted = true;
+
+        if (allowWatchEndpointStartTime &&
+            element.TryGetProperty("startTimeSeconds", out var startTime))
+            state.SetResumePosition(ParseResumePosition("resumePlaybackPositionSeconds", startTime));
+
+        foreach (var name in ResumePositionPropertyNames)
+        {
+            if (element.TryGetProperty(name, out var propVal))
+                state.SetResumePosition(ParseResumePosition(name, propVal));
+        }
+    }
+
+    private static void CollectPlaybackProgressSubtree(JsonElement element, ref PlaybackProgressState state,
+        bool allowWatchEndpointStartTime)
+    {
+        if (element.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var child in element.EnumerateArray())
+                CollectPlaybackProgressSubtree(child, ref state, allowWatchEndpointStartTime);
             return;
         }
 
@@ -517,9 +707,23 @@ internal static partial class InnerTubeElement
             if (name.Equals("currentVideoEndpoint", StringComparison.OrdinalIgnoreCase) ||
                 name.Equals("navigationEndpoint", StringComparison.OrdinalIgnoreCase))
                 childAllowsStartTime = true;
-            CollectPlaybackProgress(value, state, childAllowsStartTime);
+            CollectPlaybackProgressSubtree(value, ref state, childAllowsStartTime);
         }
     }
+
+    private static readonly string[] ResumePositionPropertyNames =
+    [
+        "resumePlaybackPositionMs",
+        "resumePlaybackPositionSeconds",
+        "playbackPositionMs",
+        "playbackPositionSeconds",
+        "savedPlaybackPositionMs",
+        "savedPlaybackPositionSeconds",
+        "resumePositionMs",
+        "resumePositionSeconds",
+        "playbackPosition",
+        "resumePosition"
+    ];
 
     private static bool IsCompletionLabel(string? value)
     {
@@ -567,7 +771,7 @@ internal static partial class InnerTubeElement
         return null;
     }
 
-    private sealed class PlaybackProgressState
+    private struct PlaybackProgressState
     {
         public double? WatchedPercent { get; private set; }
         public int WatchedPercentPriority { get; private set; }

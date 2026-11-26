@@ -16,10 +16,8 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
         CancellationToken cancellationToken)
     {
         // Fetch /next to find comments section continuation token
-        using var nextDoc = await session.PostInnerTubeAsync(
-            "next",
-            writer => { writer.WriteString("videoId", videoId.Value); },
-            cancellationToken: cancellationToken).ConfigureAwait(false);
+        using var nextDoc = await session.GetCachedVideoNextDocumentAsync(videoId, cancellationToken)
+            .ConfigureAwait(false);
 
         var nextRoot = nextDoc.RootElement;
         CheckIfCommentsDisabled(nextRoot);

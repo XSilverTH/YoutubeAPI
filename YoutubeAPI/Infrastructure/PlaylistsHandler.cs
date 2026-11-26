@@ -64,19 +64,13 @@ internal sealed class PlaylistsHandler(InnerTubeSession session) : IYouTubePlayl
         return ParsePlaylistItemsResponse(doc.RootElement, continuation.PlaylistId);
     }
 
-    public async Task<Page<PlaylistSummary, OwnedPlaylistsContinuation>> GetMinePageAsync(
+    public Task<Page<PlaylistSummary, OwnedPlaylistsContinuation>> GetMinePageAsync(
         CancellationToken cancellationToken)
     {
-        session.EnsureAuthenticated();
-        var profile = await new AccountHandler(session).GetProfileAsync(cancellationToken).ConfigureAwait(false);
-        var profileId = profile.ChannelId?.Value ?? profile.Handle ?? profile.DisplayName;
-
-        using var doc = await session.PostInnerTubeAsync(
-            "browse",
+        return session.RunBrowseWithProfileIdAsync(
             writer => writer.WriteString("browseId", "FEplaylist_aggregation"),
-            cancellationToken: cancellationToken).ConfigureAwait(false);
-
-        return ParseOwnedPlaylistsResponse(doc.RootElement, profileId);
+            ParseOwnedPlaylistsResponse,
+            cancellationToken);
     }
 
     public async Task<Page<PlaylistSummary, OwnedPlaylistsContinuation>> GetMinePageAsync(
@@ -85,8 +79,7 @@ internal sealed class PlaylistsHandler(InnerTubeSession session) : IYouTubePlayl
     {
         ArgumentNullException.ThrowIfNull(continuation);
         session.EnsureAuthenticated();
-        var profile = await new AccountHandler(session).GetProfileAsync(cancellationToken).ConfigureAwait(false);
-        var profileId = profile.ChannelId?.Value ?? profile.Handle ?? profile.DisplayName;
+        var profileId = await session.GetActiveProfileIdAsync(cancellationToken).ConfigureAwait(false);
         if (!string.IsNullOrEmpty(continuation.ProfileId) &&
             !string.Equals(continuation.ProfileId, profileId, StringComparison.Ordinal))
             throw new PermissionDeniedException("Continuation token was issued for a different account profile.");

@@ -44,18 +44,13 @@ internal sealed class FeedsHandler(InnerTubeSession session) : IYouTubeFeedsHand
     }
 
 
-    public async Task<Page<FeedItem, SubscriptionsContinuation>> GetSubscriptionsPageAsync(
+    public Task<Page<FeedItem, SubscriptionsContinuation>> GetSubscriptionsPageAsync(
         CancellationToken cancellationToken)
     {
-        session.EnsureAuthenticated();
-        var profileId = await GetActiveProfileIdAsync(cancellationToken).ConfigureAwait(false);
-
-        using var doc = await session.PostInnerTubeAsync(
-            "browse",
+        return session.RunBrowseWithProfileIdAsync(
             writer => { writer.WriteString("browseId", "FEsubscriptions"); },
-            cancellationToken: cancellationToken).ConfigureAwait(false);
-
-        return ParseSubscriptionsResponse(doc.RootElement, profileId);
+            ParseSubscriptionsResponse,
+            cancellationToken);
     }
 
     public async Task<Page<FeedItem, SubscriptionsContinuation>> GetSubscriptionsPageAsync(
@@ -73,18 +68,13 @@ internal sealed class FeedsHandler(InnerTubeSession session) : IYouTubeFeedsHand
         return ParseSubscriptionsResponse(doc.RootElement, continuation.ProfileId);
     }
 
-    public async Task<Page<ChannelSummary, SubscribedChannelsContinuation>> GetSubscribedChannelsPageAsync(
+    public Task<Page<ChannelSummary, SubscribedChannelsContinuation>> GetSubscribedChannelsPageAsync(
         CancellationToken cancellationToken)
     {
-        session.EnsureAuthenticated();
-        var profileId = await GetActiveProfileIdAsync(cancellationToken).ConfigureAwait(false);
-
-        using var doc = await session.PostInnerTubeAsync(
-            "browse",
+        return session.RunBrowseWithProfileIdAsync(
             writer => { writer.WriteString("browseId", "FEchannels"); },
-            cancellationToken: cancellationToken).ConfigureAwait(false);
-
-        return ParseSubscribedChannelsResponse(doc.RootElement, profileId);
+            ParseSubscribedChannelsResponse,
+            cancellationToken);
     }
 
     public async Task<Page<ChannelSummary, SubscribedChannelsContinuation>> GetSubscribedChannelsPageAsync(
@@ -102,17 +92,12 @@ internal sealed class FeedsHandler(InnerTubeSession session) : IYouTubeFeedsHand
         return ParseSubscribedChannelsResponse(doc.RootElement, continuation.ProfileId);
     }
 
-    public async Task<Page<HistoryEntry, HistoryContinuation>> GetHistoryPageAsync(CancellationToken cancellationToken)
+    public Task<Page<HistoryEntry, HistoryContinuation>> GetHistoryPageAsync(CancellationToken cancellationToken)
     {
-        session.EnsureAuthenticated();
-        var profileId = await GetActiveProfileIdAsync(cancellationToken).ConfigureAwait(false);
-
-        using var doc = await session.PostInnerTubeAsync(
-            "browse",
+        return session.RunBrowseWithProfileIdAsync(
             writer => { writer.WriteString("browseId", "FEhistory"); },
-            cancellationToken: cancellationToken).ConfigureAwait(false);
-
-        return ParseHistoryResponse(doc.RootElement, profileId);
+            ParseHistoryResponse,
+            cancellationToken);
     }
 
     public async Task<Page<HistoryEntry, HistoryContinuation>> GetHistoryPageAsync(
@@ -130,13 +115,6 @@ internal sealed class FeedsHandler(InnerTubeSession session) : IYouTubeFeedsHand
         return ParseHistoryResponse(doc.RootElement, continuation.ProfileId);
     }
 
-    private async Task<string?> GetActiveProfileIdAsync(CancellationToken cancellationToken)
-    {
-        var accountHandler = new AccountHandler(session);
-        var profile = await accountHandler.GetProfileAsync(cancellationToken).ConfigureAwait(false);
-        return profile.ChannelId?.Value ?? profile.Handle ?? profile.DisplayName;
-    }
-
     private async Task ValidateContinuationProfileAsync(string? continuationProfileId,
         CancellationToken cancellationToken)
     {
@@ -145,7 +123,7 @@ internal sealed class FeedsHandler(InnerTubeSession session) : IYouTubeFeedsHand
         if (string.IsNullOrEmpty(continuationProfileId))
             return;
 
-        var currentProfileId = await GetActiveProfileIdAsync(cancellationToken).ConfigureAwait(false);
+        var currentProfileId = await session.GetActiveProfileIdAsync(cancellationToken).ConfigureAwait(false);
         if (!string.IsNullOrEmpty(currentProfileId) &&
             !string.Equals(continuationProfileId, currentProfileId, StringComparison.Ordinal))
             throw new PermissionDeniedException("Continuation token was issued for a different account profile.");

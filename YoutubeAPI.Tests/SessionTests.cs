@@ -380,6 +380,293 @@ public class SessionTests
     }
 
 
+    [Fact]
+    public async Task ProfileCacheIsSharedAcrossAccountFeedsAndPlaylistsHandlers()
+    {
+        var authentication = YouTubeCookieAuthentication.FromNetscape(
+            ".youtube.com\tTRUE\t/\tTRUE\t2147483647\tSAPISID\ttest-sapisid\n");
+        var handler = new CountingEndpointHandler();
+        using var httpClient = new HttpClient(handler);
+        using var session = new InnerTubeSession(
+            new YouTubeClientOptions { Authentication = authentication },
+            httpClient);
+
+        var feeds = new FeedsHandler(session);
+        var playlists = new PlaylistsHandler(session);
+        var account = new AccountHandler(session);
+
+        await Task.WhenAll(
+            feeds.GetSubscriptionsPageAsync(CancellationToken.None),
+            feeds.GetSubscribedChannelsPageAsync(CancellationToken.None),
+            feeds.GetHistoryPageAsync(CancellationToken.None),
+            playlists.GetMinePageAsync(CancellationToken.None),
+            account.GetProfileAsync(CancellationToken.None));
+
+        // Subsequent calls also reuse the session-cached profile
+        await feeds.GetSubscriptionsPageAsync(CancellationToken.None);
+        await playlists.GetMinePageAsync(CancellationToken.None);
+
+        Assert.Equal(1, handler.Count("account/account_menu"));
+        Assert.Equal(1, handler.Count("GET /"));
+    }
+
+    [Fact]
+    public async Task VideoPlayerAndNextResponsesAreCoalescedAndExposePlaybackTrackingWithTtl()
+    {
+        var authentication = YouTubeCookieAuthentication.FromNetscape(
+            ".youtube.com\tTRUE\t/\tTRUE\t2147483647\tSAPISID\ttest-sapisid\n");
+        var timeProvider = new MutableTimeProvider(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
+        var handler = new CountingEndpointHandler();
+        using var httpClient = new HttpClient(handler);
+        using var session = new InnerTubeSession(
+            new YouTubeClientOptions { Authentication = authentication, TimeProvider = timeProvider },
+            httpClient);
+
+        var videos = new VideosHandler(session);
+        var ratings = new RatingsHandler(session);
+        var comments = new CommentsHandler(session);
+        var videoId = new VideoId("dQw4w9WgXcQ");
+
+        var videoTask = videos.GetAsync(videoId, CancellationToken.None);
+        var progressTask = videos.GetPlaybackProgressAsync(videoId, CancellationToken.None);
+        var ratingTask = ratings.GetAsync(videoId, CancellationToken.None);
+        var commentsTask = comments.GetThreadsPageAsync(videoId, Models.Enums.CommentSort.Top, CancellationToken.None);
+
+        await Task.WhenAll(videoTask, progressTask, ratingTask, commentsTask);
+
+        var video = await videoTask;
+        Assert.NotNull(video.PlaybackTracking);
+        Assert.Equal("https://s.youtube.com/api/stats/playback?ns=yt", video.PlaybackTracking.PlaybackUrl?.ToString());
+        Assert.Equal("https://s.youtube.com/api/stats/watchtime?ns=yt", video.PlaybackTracking.WatchtimeUrl?.ToString());
+        Assert.Equal("https://s.youtube.com/api/stats/delayplay?ns=yt", video.PlaybackTracking.DelayplayUrl?.ToString());
+        Assert.Null(video.PlaybackTracking.AtrUrl); // non-HTTPS rejected
+        Assert.Equal(Models.Enums.VideoRating.Like, await ratingTask);
+        Assert.Equal(1, handler.Count("player"));
+        Assert.Equal(1, handler.Count("next"));
+
+        // Rating mutation invalidates cached /next for this video
+        await ratings.SetAsync(videoId, Models.Enums.VideoRating.None, CancellationToken.None);
+        _ = await ratings.GetAsync(videoId, CancellationToken.None);
+        Assert.Equal(2, handler.Count("next"));
+
+        // Advancing past 20s TTL expires both /player and /next cache entries
+        timeProvider.Advance(TimeSpan.FromSeconds(25));
+        _ = await videos.GetAsync(videoId, CancellationToken.None);
+        Assert.Equal(2, handler.Count("player"));
+        Assert.Equal(3, handler.Count("next"));
+    }
+
+    [Fact]
+    public async Task ChannelHandleResolutionAndHeaderMetadataAreCachedAcrossHandlers()
+    {
+        var handler = new CountingEndpointHandler();
+        using var httpClient = new HttpClient(handler);
+        using var session = new InnerTubeSession(new YouTubeClientOptions(), httpClient);
+        var channels = new ChannelsHandler(session);
+        var handleRef = ChannelReference.FromHandle("creator");
+
+        var videosPage = await channels.GetVideosPageAsync(
+            handleRef, Models.Enums.ChannelVideoSort.Newest, CancellationToken.None);
+        var channel = await channels.GetAsync(handleRef, CancellationToken.None);
+
+        Assert.NotNull(videosPage);
+        Assert.Equal("Creator Channel", channel.Summary.Title);
+        Assert.Equal("UC1234567890123456789012", channel.Summary.Id.Value);
+        Assert.Equal(1, handler.Count("GET /@creator"));
+        Assert.Equal(1, handler.Count("browse"));
+    }
+
+    [Fact]
+    public async Task SharedBootstrapCacheDeduplicatesAcrossSessionsSharingHttpClient()
+    {
+        var handler = new CountingEndpointHandler();
+        using var httpClient = new HttpClient(handler);
+        using var session1 = new InnerTubeSession(new YouTubeClientOptions(), httpClient);
+        using var session2 = new InnerTubeSession(new YouTubeClientOptions(), httpClient);
+
+        await Task.WhenAll(
+            new SearchHandler(session1).GetPageAsync(new Models.Search.SearchRequest("one"), CancellationToken.None),
+            new SearchHandler(session2).GetPageAsync(new Models.Search.SearchRequest("two"), CancellationToken.None));
+
+        Assert.Equal(1, handler.Count("GET /"));
+
+        session1.InvalidateBootstrap();
+        await new SearchHandler(session2).GetPageAsync(new Models.Search.SearchRequest("three"), CancellationToken.None);
+        Assert.Equal(2, handler.Count("GET /"));
+    }
+
+    private sealed class MutableTimeProvider(DateTimeOffset initialUtc) : TimeProvider
+    {
+        private DateTimeOffset _utcNow = initialUtc;
+        public override DateTimeOffset GetUtcNow() => _utcNow;
+        public void Advance(TimeSpan delta) => _utcNow += delta;
+    }
+
+    private sealed class CountingEndpointHandler : HttpMessageHandler
+    {
+        private readonly Lock _sync = new();
+        private readonly Dictionary<string, int> _counts = new(StringComparer.Ordinal);
+
+        public int Count(string key)
+        {
+            lock (_sync)
+            {
+                return _counts.GetValueOrDefault(key);
+            }
+        }
+
+        private void Increment(string key)
+        {
+            lock (_sync)
+            {
+                _counts[key] = _counts.GetValueOrDefault(key) + 1;
+            }
+        }
+
+        protected override async Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken)
+        {
+            var path = Uri.UnescapeDataString(request.RequestUri!.AbsolutePath);
+            if (request.Method == HttpMethod.Get)
+            {
+                Increment($"GET {path}");
+                if (path.StartsWith("/@", StringComparison.Ordinal))
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent(
+                            """<html><script>var x={"channelId":"UC1234567890123456789012"};</script></html>""",
+                            Encoding.UTF8, "text/html")
+                    };
+
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(
+                        """<html>"INNERTUBE_API_KEY":"test-key","INNERTUBE_CONTEXT_CLIENT_VERSION":"2.20260828.01.00"</html>""",
+                        Encoding.UTF8, "text/html")
+                };
+            }
+
+            // Read request content to verify pooled ReadOnlyMemoryContent is readable
+            _ = await request.Content!.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+
+            const string prefix = "/youtubei/v1/";
+            var endpoint = path.StartsWith(prefix, StringComparison.Ordinal) ? path[prefix.Length..] : path;
+            Increment(endpoint);
+
+            var json = endpoint switch
+            {
+                "account/account_menu" =>
+                    """{"actions":[{"openPopupAction":{"popup":{"multiPageMenuRenderer":{"header":{"accountHeaderRenderer":{"accountName":{"simpleText":"Test User"},"channelHandle":{"simpleText":"@testuser"}}}}}}}]}""",
+                "player" =>
+                    """
+                    {
+                      "playabilityStatus": {"status": "OK"},
+                      "videoDetails": {
+                        "videoId": "dQw4w9WgXcQ",
+                        "title": "Test Video",
+                        "author": "Creator Channel",
+                        "channelId": "UC1234567890123456789012",
+                        "lengthSeconds": "120"
+                      },
+                      "playbackTracking": {
+                        "videostatsPlaybackUrl": {"baseUrl": "https://s.youtube.com/api/stats/playback?ns=yt"},
+                        "videostatsWatchtimeUrl": {"baseUrl": "https://s.youtube.com/api/stats/watchtime?ns=yt"},
+                        "videostatsDelayplayUrl": {"baseUrl": "https://s.youtube.com/api/stats/delayplay?ns=yt"},
+                        "atrUrl": {"baseUrl": "http://insecure.invalid/atr"}
+                      }
+                    }
+                    """,
+                "next" =>
+                    """
+                    {
+                      "contents": {
+                        "twoColumnWatchNextResults": {
+                          "results": {
+                            "results": {
+                              "contents": [
+                                {
+                                  "videoPrimaryInfoRenderer": {
+                                    "title": {"simpleText": "Test Video"},
+                                    "videoActions": {
+                                      "menuRenderer": {
+                                        "topLevelButtons": [{
+                                          "segmentedLikeDislikeButtonViewModel": {
+                                            "likeButtonViewModel": {
+                                              "likeButtonViewModel": {
+                                                "toggleButtonViewModel": {
+                                                  "toggleButtonViewModel": {
+                                                    "isTogglingDisabled": false,
+                                                    "defaultButtonViewModel": {
+                                                      "buttonViewModel": {
+                                                        "onTap": {
+                                                          "innertubeCommand": {
+                                                            "likeEndpoint": {
+                                                              "status": "LIKE",
+                                                              "target": {"videoId": "dQw4w9WgXcQ"},
+                                                              "likeParams": "like-p"
+                                                            }
+                                                          }
+                                                        }
+                                                      }
+                                                    },
+                                                    "toggledButtonViewModel": {
+                                                      "buttonViewModel": {
+                                                        "onTap": {
+                                                          "innertubeCommand": {
+                                                            "likeEndpoint": {
+                                                              "status": "INDIFFERENT",
+                                                              "target": {"videoId": "dQw4w9WgXcQ"},
+                                                              "removeLikeParams": "unlike-p"
+                                                            }
+                                                          }
+                                                        }
+                                                      }
+                                                    }
+                                                  }
+                                                }
+                                              }
+                                            },
+                                            "likeStatusEntity": {"likeStatus": "LIKE"}
+                                          }
+                                        }]
+                                      }
+                                    }
+                                  }
+                                }
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    }
+                    """,
+                "like/removelike" or "like/like" or "like/dislike" => """{"commandProcessed":true}""",
+                "browse" =>
+                    """
+                    {
+                      "header": {
+                        "pageHeaderRenderer": {
+                          "pageTitle": "Creator Channel"
+                        }
+                      },
+                      "metadata": {
+                        "channelMetadataRenderer": {
+                          "externalId": "UC1234567890123456789012"
+                        }
+                      }
+                    }
+                    """,
+                _ => "{}"
+            };
+
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(json, Encoding.UTF8, "application/json")
+            };
+        }
+    }
+
     private sealed class CapturingHandler : HttpMessageHandler
     {
         public string? SearchBody { get; private set; }

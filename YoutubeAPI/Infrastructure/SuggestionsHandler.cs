@@ -15,13 +15,15 @@ internal sealed class SuggestionsHandler(InnerTubeSession session) : IYouTubeSug
             $"https://suggestqueries-clients6.youtube.com/complete/search?client=firefox&hl={options.Language}&gl={options.Region}&q={Uri.EscapeDataString(query)}&ds=yt";
 
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
-        request.Headers.UserAgent.ParseAdd(InnerTubeSession.DefaultUserAgent);
-        request.Headers.Accept.ParseAdd("application/json, text/javascript, */*");
+        request.Headers.TryAddWithoutValidation("User-Agent", InnerTubeSession.DefaultUserAgent);
+        request.Headers.TryAddWithoutValidation("Accept", "application/json, text/javascript, */*");
 
         HttpResponseMessage response;
         try
         {
-            response = await session.HttpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+            response = await session.HttpClient
+                .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+                .ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -40,19 +42,17 @@ internal sealed class SuggestionsHandler(InnerTubeSession session) : IYouTubeSug
                 throw new YouTubeRequestException($"Suggestions request failed with status {response.StatusCode}.",
                     "suggestions", response.StatusCode);
 
-            var text = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-            return ParseSuggestions(text);
+            await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+            return await ParseSuggestionsAsync(stream, cancellationToken).ConfigureAwait(false);
         }
     }
 
-    private static List<string> ParseSuggestions(string jsonText)
+    private static async Task<List<string>> ParseSuggestionsAsync(Stream stream, CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(jsonText))
-            return [];
-
         try
         {
-            using var doc = JsonDocument.Parse(jsonText);
+            using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken)
+                .ConfigureAwait(false);
             var root = doc.RootElement;
             if (root.ValueKind == JsonValueKind.Array && root.GetArrayLength() >= 2)
             {

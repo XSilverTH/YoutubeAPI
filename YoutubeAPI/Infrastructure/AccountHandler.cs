@@ -7,41 +7,10 @@ namespace YoutubeAPI.Infrastructure;
 
 internal sealed class AccountHandler(InnerTubeSession session) : IYouTubeAccountHandler
 {
-    private readonly Lock _profileSync = new();
-    private Profile? _cachedProfile;
-    private Task<Profile>? _profileTask;
-
-    public async Task<Profile> GetProfileAsync(CancellationToken cancellationToken)
+    public Task<Profile> GetProfileAsync(CancellationToken cancellationToken)
     {
-        session.EnsureAuthenticated();
-        Task<Profile> profileTask;
-        lock (_profileSync)
-        {
-            if (_cachedProfile != null)
-                return _cachedProfile;
-
-            _profileTask ??= LoadProfileAsync();
-            profileTask = _profileTask;
-        }
-
-        try
-        {
-            var profile = await profileTask.WaitAsync(cancellationToken).ConfigureAwait(false);
-            _cachedProfile = profile;
-            return profile;
-        }
-        catch
-        {
-            lock (_profileSync)
-            {
-                if (ReferenceEquals(_profileTask, profileTask) &&
-                    (profileTask.IsFaulted || profileTask.IsCanceled))
-                    _profileTask = null;
-            }
-
-            throw;
-        }
-        }
+        return session.GetProfileAsync(cancellationToken);
+    }
 
     public async Task SubscribeAsync(ChannelId channelId, CancellationToken cancellationToken)
     {
@@ -213,7 +182,7 @@ internal sealed class AccountHandler(InnerTubeSession session) : IYouTubeAccount
         }
     }
 
-    private async Task<Profile> LoadProfileAsync()
+    internal static async Task<Profile> LoadProfileAsync(InnerTubeSession session)
     {
         string? requestDiagnostics = null;
         using var doc = await session.PostInnerTubeAsync(
@@ -223,8 +192,11 @@ internal sealed class AccountHandler(InnerTubeSession session) : IYouTubeAccount
             cancellationToken: CancellationToken.None).ConfigureAwait(false);
 
         if (InnerTubeSession.HasExplicitLoggedOut(doc.RootElement))
+        {
+            session.InvalidateProfile();
             throw new AuthenticationExpiredException(
                 $"Failed to load user profile: YouTube explicitly reported the account as logged out ({DescribeResponseShape(doc.RootElement)}; {requestDiagnostics ?? "requestDiagnostics=unavailable"}).");
+        }
 
         var profile = ParseAccountMenuProfile(doc.RootElement);
         if (profile is not null)

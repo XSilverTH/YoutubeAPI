@@ -16,6 +16,8 @@ internal sealed class ChannelsHandler(InnerTubeSession session) : IYouTubeChanne
     public async Task<Channel> GetAsync(ChannelReference channel, CancellationToken cancellationToken)
     {
         var resolvedChannelId = await session.ResolveChannelIdAsync(channel, cancellationToken).ConfigureAwait(false);
+        if (session.TryGetCachedChannel(resolvedChannelId, out var cachedChannel))
+            return cachedChannel;
 
         using var doc = await session.PostInnerTubeAsync(
             "browse",
@@ -29,7 +31,11 @@ internal sealed class ChannelsHandler(InnerTubeSession session) : IYouTubeChanne
         var description = ParseChannelDescription(root);
         var banners = ParseChannelBanners(root);
 
-        return new Channel(channelSummary, description, banners);
+        var result = new Channel(channelSummary, description, banners);
+        if (result.Summary.Id.Value != "UC0000000000000000000000")
+            session.CacheChannel(result);
+
+        return result;
     }
 
     public async Task<Page<VideoSummary, ChannelVideosContinuation>> GetVideosPageAsync(
@@ -49,6 +55,8 @@ internal sealed class ChannelsHandler(InnerTubeSession session) : IYouTubeChanne
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
         var root = doc.RootElement;
+        TryCacheChannelFromBrowse(root, channel, resolvedChannelId);
+
         if (sort == ChannelVideoSort.Newest) return ParseChannelVideosResponse(root, browseId, sort);
         {
             var sortTarget = sort == ChannelVideoSort.Popular ? "Popular" : "Oldest";
@@ -62,6 +70,24 @@ internal sealed class ChannelsHandler(InnerTubeSession session) : IYouTubeChanne
                 cancellationToken: cancellationToken).ConfigureAwait(false);
             return ParseChannelVideosResponse(sortedDoc.RootElement, browseId, sort);
         }
+    }
+
+    private void TryCacheChannelFromBrowse(JsonElement root, ChannelReference channelRef, ChannelId resolvedChannelId)
+    {
+        if (!root.TryGetProperty("header", out _) &&
+            !(root.TryGetProperty("metadata", out var md) && md.TryGetProperty("channelMetadataRenderer", out _)))
+            return;
+
+        var summary = ParseChannelHeader(root, ChannelReference.FromId(resolvedChannelId));
+        if (summary.Id.Value == "UC0000000000000000000000" ||
+            string.Equals(summary.Title, resolvedChannelId.Value, StringComparison.Ordinal))
+            return;
+
+        if (channelRef.Value.StartsWith('@') && string.IsNullOrEmpty(summary.Handle))
+            summary = summary with { Handle = channelRef.Value };
+
+        var channel = new Channel(summary, ParseChannelDescription(root), ParseChannelBanners(root));
+        session.CacheChannel(channel);
     }
 
     public async Task<Page<VideoSummary, ChannelVideosContinuation>> GetVideosPageAsync(
@@ -146,7 +172,7 @@ internal sealed class ChannelsHandler(InnerTubeSession session) : IYouTubeChanne
             ? extId.GetString()
             : channelRef.Value.StartsWith("UC", StringComparison.Ordinal)
                 ? channelRef.Value
-                : root.FindBrowseId() ?? header.FindBrowseId();
+                : header.FindBrowseId() ?? root.GetPropertyOrDefault("metadata").FindBrowseId();
 
         var channelId = ChannelId.TryParse(channelIdStr, out var parsedChId)
             ? parsedChId

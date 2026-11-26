@@ -21,4 +21,9 @@ public sealed record Video(
     ///     Gets the authenticated viewer's playback state when supplied by the video response, or <c>null</c>.
     /// </summary>
     public VideoPlaybackProgress? PlaybackProgress { get; init; }
+
+    /// <summary>
+    ///     Gets the playback tracking endpoints returned by the player response, or <c>null</c>.
+    /// </summary>
+    public PlaybackTrackingInfo? PlaybackTracking { get; init; }
 }

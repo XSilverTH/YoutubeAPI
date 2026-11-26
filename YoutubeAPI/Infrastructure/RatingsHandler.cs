@@ -11,10 +11,8 @@ internal sealed class RatingsHandler(InnerTubeSession session) : IYouTubeRatings
     {
         session.EnsureAuthenticated();
 
-        using var doc = await session.PostInnerTubeAsync(
-            "next",
-            writer => { writer.WriteString("videoId", videoId.Value); },
-            cancellationToken: cancellationToken).ConfigureAwait(false);
+        using var doc = await session.GetCachedVideoNextDocumentAsync(videoId, cancellationToken)
+            .ConfigureAwait(false);
 
         return ParseVideoRating(doc.RootElement);
     }
@@ -24,10 +22,8 @@ internal sealed class RatingsHandler(InnerTubeSession session) : IYouTubeRatings
         session.EnsureAuthenticated();
 
         // 1. Fetch the authenticated watch response to discover current rating actions and parameters
-        using var watchDoc = await session.PostInnerTubeAsync(
-            "next",
-            writer => { writer.WriteString("videoId", videoId.Value); },
-            cancellationToken: cancellationToken).ConfigureAwait(false);
+        using var watchDoc = await session.GetCachedVideoNextDocumentAsync(videoId, cancellationToken)
+            .ConfigureAwait(false);
 
         var actions = DiscoverRatingActions(watchDoc.RootElement, videoId);
 
@@ -53,6 +49,7 @@ internal sealed class RatingsHandler(InnerTubeSession session) : IYouTubeRatings
 
         // 3. Require explicit commandProcessed / success acknowledgement
         ValidateRatingAcknowledgement(mutateDoc.RootElement, actionInfo.Endpoint, videoId);
+        session.InvalidateVideoNextCache(videoId);
     }
 
     private static void ValidateRatingAcknowledgement(JsonElement root, string endpoint, VideoId videoId)

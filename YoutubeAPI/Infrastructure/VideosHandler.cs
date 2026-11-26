@@ -117,7 +117,8 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
                 uploadDate,
                 liveState)
             {
-                PlaybackProgress = nextData?.PlaybackProgress
+                PlaybackProgress = nextData?.PlaybackProgress,
+                PlaybackTracking = playerData?.PlaybackTracking
             };
         }
         catch (OperationCanceledException)
@@ -308,10 +309,8 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
     {
         try
         {
-            using var doc = await session.PostInnerTubeAsync(
-                "next",
-                writer => { writer.WriteString("videoId", videoId.Value); },
-                cancellationToken: cancellationToken).ConfigureAwait(false);
+            using var doc = await session.GetCachedVideoNextDocumentAsync(videoId, cancellationToken)
+                .ConfigureAwait(false);
 
             return ParseNextResponse(doc.RootElement);
         }
@@ -425,15 +424,8 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
     {
         try
         {
-            return await session.PostInnerTubeAsync(
-                "player",
-                writer =>
-                {
-                    writer.WriteString("videoId", videoId.Value);
-                    writer.WriteBoolean("contentCheckOk", true);
-                    writer.WriteBoolean("racyCheckOk", true);
-                },
-                cancellationToken: cancellationToken).ConfigureAwait(false);
+            return await session.GetCachedVideoPlayerDocumentAsync(videoId, cancellationToken)
+                .ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -579,13 +571,15 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
         try
         {
             using var req = new HttpRequestMessage(HttpMethod.Get, jsonUrl);
-            req.Headers.UserAgent.ParseAdd(InnerTubeSession.DefaultUserAgent);
-            using var res = await session.HttpClient.SendAsync(req, cancellationToken).ConfigureAwait(false);
+            req.Headers.TryAddWithoutValidation("User-Agent", InnerTubeSession.DefaultUserAgent);
+            using var res = await session.HttpClient
+                .SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+                .ConfigureAwait(false);
             if (res.IsSuccessStatusCode)
             {
-                using var jsonDoc = await JsonDocument
-                    .ParseAsync(await res.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false),
-                        cancellationToken: cancellationToken).ConfigureAwait(false);
+                await using var stream = await res.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+                using var jsonDoc = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken)
+                    .ConfigureAwait(false);
                 if (jsonDoc.RootElement.TryGetProperty("events", out var events) &&
                     events.ValueKind == JsonValueKind.Array)
                 {
@@ -631,8 +625,10 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
         try
         {
             using var req = new HttpRequestMessage(HttpMethod.Get, baseUrl);
-            req.Headers.UserAgent.ParseAdd(InnerTubeSession.DefaultUserAgent);
-            using var res = await session.HttpClient.SendAsync(req, cancellationToken).ConfigureAwait(false);
+            req.Headers.TryAddWithoutValidation("User-Agent", InnerTubeSession.DefaultUserAgent);
+            using var res = await session.HttpClient
+                .SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+                .ConfigureAwait(false);
             if (res.IsSuccessStatusCode)
             {
                 var xml = await res.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
@@ -827,7 +823,33 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
             }
         }
 
+        if (root.TryGetProperty("playbackTracking", out var tracking) &&
+            tracking.ValueKind == JsonValueKind.Object)
+        {
+            var playbackUrl = TryGetTrackingUrl(tracking, "videostatsPlaybackUrl");
+            var watchtimeUrl = TryGetTrackingUrl(tracking, "videostatsWatchtimeUrl");
+            var delayplayUrl = TryGetTrackingUrl(tracking, "videostatsDelayplayUrl");
+            var atrUrl = TryGetTrackingUrl(tracking, "atrUrl");
+            if (playbackUrl != null || watchtimeUrl != null || delayplayUrl != null || atrUrl != null)
+                data.PlaybackTracking = new PlaybackTrackingInfo(playbackUrl, watchtimeUrl, delayplayUrl, atrUrl);
+        }
+
         return data;
+    }
+
+    private static Uri? TryGetTrackingUrl(JsonElement tracking, string propertyName)
+    {
+        if (!tracking.TryGetProperty(propertyName, out var endpoint) ||
+            endpoint.ValueKind != JsonValueKind.Object ||
+            !endpoint.TryGetProperty("baseUrl", out var baseUrl) ||
+            baseUrl.ValueKind != JsonValueKind.String)
+            return null;
+
+        var raw = baseUrl.GetString();
+        return Uri.TryCreate(raw, UriKind.Absolute, out var uri) &&
+               uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+            ? uri
+            : null;
     }
 
     private sealed class PlayerVideoData
@@ -847,5 +869,6 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
         public LiveBroadcastState LiveState { get; set; } = LiveBroadcastState.None;
         public string? PlayabilityStatus { get; set; }
         public string? PlayabilityReason { get; set; }
+        public PlaybackTrackingInfo? PlaybackTracking { get; set; }
     }
 }

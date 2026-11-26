@@ -727,4 +727,41 @@ public class ParserTests
         var videoResult = Assert.IsType<YoutubeAPI.Models.Search.VideoSearchResult>(result);
         Assert.True(videoResult.Video.IsShort);
     }
+
+    [Fact]
+    public void FindBrowseIdTargetsKnownPathsAndSkipsUnrelatedSubtrees()
+    {
+        using var doc = JsonDocument.Parse("""
+            {
+              "menu": {
+                "channelId": "UC9999999999999999999999"
+              },
+              "ownerText": {
+                "runs": [{
+                  "text": "Expected",
+                  "navigationEndpoint": {
+                    "browseEndpoint": {
+                      "browseId": "UC1234567890123456789012"
+                    }
+                  }
+                }]
+              }
+            }
+            """);
+
+        Assert.Equal("UC1234567890123456789012", doc.RootElement.FindBrowseId());
+
+        using var decoyOnlyDoc = JsonDocument.Parse("""
+            {
+              "menu": {
+                "channelId": "UC9999999999999999999999"
+              },
+              "descriptionSnippet": {
+                "browseEndpoint": { "browseId": "UC9999999999999999999999" }
+              }
+            }
+            """);
+
+        Assert.Null(decoyOnlyDoc.RootElement.FindBrowseId());
+    }
 }

@@ -259,6 +259,20 @@ internal sealed class SearchHandler(InnerTubeSession session) : IYouTubeSearchHa
         if (byline.ValueKind != JsonValueKind.Object && byline.ValueKind != JsonValueKind.Array)
             return null;
 
+        if (byline.ValueKind == JsonValueKind.Object &&
+            byline.TryGetProperty("runs", out var runs) &&
+            runs.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var run in runs.EnumerateArray())
+            {
+                if (run.TryGetProperty("navigationEndpoint", out var nav) &&
+                    nav.TryGetProperty("browseEndpoint", out var be) &&
+                    be.TryGetProperty("browseId", out var bid) &&
+                    ChannelId.TryParse(bid.GetString(), out var cid))
+                    return cid.Value;
+            }
+        }
+
         return byline.FindBrowseId();
     }
 
