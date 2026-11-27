@@ -409,6 +409,12 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
             !crr.TryGetProperty("contents", out var replyContents) ||
             replyContents.ValueKind != JsonValueKind.Array)
             return new CommentThread(topLevel, replyCount, initialReplies, nextReplies);
+
+        if (replyCount is null &&
+            crr.TryGetProperty("viewReplies", out var viewReplies) &&
+            viewReplies.TryGetProperty("buttonRenderer", out var buttonRenderer) &&
+            InnerTubeElement.ParseCount(buttonRenderer.GetText("text")) is { } parsedCount)
+            replyCount = (int)Math.Clamp(parsedCount, 0, int.MaxValue);
         foreach (var rcItem in replyContents.EnumerateArray())
         {
             var (tok, trk) = rcItem.ExtractContinuation();
