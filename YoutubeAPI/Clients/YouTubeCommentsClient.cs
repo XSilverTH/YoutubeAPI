@@ -70,4 +70,27 @@ public sealed class YouTubeCommentsClient
             ? throw new NotSupportedException("Comments handler is not configured.")
             : _handler.GetRepliesPageAsync(continuation, cancellationToken);
     }
+
+    /// <summary>
+    ///     Translates a comment's text using YouTube's native comment translation endpoint.
+    /// </summary>
+    /// <param name="commentId">The unique comment identifier.</param>
+    /// <param name="text">The original comment text to translate.</param>
+    /// <param name="targetLanguage">
+    ///     The target language code (e.g. "en", "es"). When <c>null</c> or empty, uses the client's configured
+    ///     <see cref="YouTubeClientOptions.Language" />.
+    /// </param>
+    /// <param name="cancellationToken">A token to cancel the asynchronous operation.</param>
+    /// <returns>A task yielding the translated comment text.</returns>
+    /// <exception cref="NotSupportedException">Thrown when no underlying handler is configured.</exception>
+    public Task<string> TranslateAsync(
+        CommentId commentId,
+        string text,
+        string? targetLanguage = null,
+        CancellationToken cancellationToken = default)
+    {
+        return _handler == null
+            ? throw new NotSupportedException("Comments handler is not configured.")
+            : _handler.TranslateAsync(commentId, text, targetLanguage, cancellationToken);
+    }
 }

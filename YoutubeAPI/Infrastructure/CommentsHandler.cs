@@ -1,3 +1,5 @@
+using System.Buffers.Text;
+using System.Text;
 using System.Text.Json;
 using YoutubeAPI.Exceptions;
 using YoutubeAPI.Models.Comments;
@@ -76,6 +78,114 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
         return ParseCommentRepliesResponse(doc.RootElement, continuation.Target);
+    }
+
+    public async Task<string> TranslateAsync(
+        CommentId commentId,
+        string text,
+        string? targetLanguage,
+        CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(text);
+
+        var dstLang = string.IsNullOrWhiteSpace(targetLanguage)
+            ? session.Options.Language
+            : targetLanguage.Trim();
+        var action = BuildTranslateActionToken(commentId.Value, text, dstLang);
+
+        using var doc = await session.PostInnerTubeAsync(
+            "comment/perform_comment_action",
+            writer =>
+            {
+                writer.WriteStartArray("actions");
+                writer.WriteStringValue(action);
+                writer.WriteEndArray();
+            },
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+
+        var translated = ParseTranslatedCommentText(doc.RootElement);
+        return translated ?? throw new YouTubeProtocolException("Translated comment text was not returned by YouTube.");
+    }
+
+    internal static string BuildTranslateActionToken(string commentId, string text, string targetLanguage)
+    {
+        var textBytes = Encoding.UTF8.GetBytes(text);
+        var commentIdBytes = Encoding.UTF8.GetBytes(commentId);
+        var langBytes = Encoding.UTF8.GetBytes(targetLanguage);
+
+        // Inner: f1 = { f1 = text }
+        var innerInner = EncodeBytesField(1, textBytes);
+        var inner = EncodeBytesField(1, innerInner);
+
+        // Payload (f31): f2 = commentId, f3 = inner, f4 = targetLanguage, f5 = 0
+        var payload = new List<byte>(commentIdBytes.Length + inner.Length + langBytes.Length + 16);
+        AppendBytesField(payload, 2, commentIdBytes);
+        AppendBytesField(payload, 3, inner);
+        AppendBytesField(payload, 4, langBytes);
+        AppendVarintField(payload, 5, 0);
+
+        // Root: f1 = 22 (ACTION_TRANSLATE), f31 = payload
+        var root = new List<byte>(payload.Count + 8);
+        AppendVarintField(root, 1, 22);
+        AppendBytesField(root, 31, [.. payload]);
+
+        return Base64Url.EncodeToString([.. root]);
+    }
+
+    internal static string? ParseTranslatedCommentText(JsonElement root)
+    {
+        if (root.TryGetProperty("frameworkUpdates", out var fu) &&
+            fu.TryGetProperty("entityBatchUpdate", out var ebu) &&
+            ebu.TryGetProperty("mutations", out var mutations) &&
+            mutations.ValueKind == JsonValueKind.Array)
+            foreach (var mutation in mutations.EnumerateArray())
+            {
+                if (!mutation.TryGetProperty("payload", out var payload) ||
+                    !payload.TryGetProperty("commentEntityPayload", out var cep))
+                    continue;
+
+                if (cep.TryGetProperty("translatedContent", out var translatedContent) &&
+                    translatedContent.TryGetProperty("content", out var contentEl) &&
+                    contentEl.ValueKind == JsonValueKind.String)
+                {
+                    var text = contentEl.GetString();
+                    if (!string.IsNullOrEmpty(text))
+                        return text;
+                }
+            }
+
+        return null;
+    }
+
+    private static byte[] EncodeBytesField(int fieldNumber, byte[] value)
+    {
+        var buffer = new List<byte>(value.Length + 6);
+        AppendBytesField(buffer, fieldNumber, value);
+        return [.. buffer];
+    }
+
+    private static void AppendBytesField(List<byte> buffer, int fieldNumber, ReadOnlySpan<byte> value)
+    {
+        AppendVarint(buffer, (uint)((fieldNumber << 3) | 2));
+        AppendVarint(buffer, (uint)value.Length);
+        buffer.AddRange(value);
+    }
+
+    private static void AppendVarintField(List<byte> buffer, int fieldNumber, uint value)
+    {
+        AppendVarint(buffer, (uint)(fieldNumber << 3));
+        AppendVarint(buffer, value);
+    }
+
+    private static void AppendVarint(List<byte> buffer, uint value)
+    {
+        while (value >= 0x80)
+        {
+            buffer.Add((byte)((value & 0x7F) | 0x80));
+            value >>= 7;
+        }
+
+        buffer.Add((byte)value);
     }
 
     private static void CheckIfCommentsDisabled(JsonElement root)

@@ -118,6 +118,58 @@ public class ParserTests
         Assert.Equal(160, avatar.Height);
     }
 
+    [Fact]
+    public void BuildTranslateActionTokenEncodesExpectedActionAndPayload()
+    {
+        var token = CommentsHandler.BuildTranslateActionToken(
+            "UgwW1S95-KHLW2bUI-14AaABAg",
+            "Hello world",
+            "es");
+
+        Assert.False(string.IsNullOrWhiteSpace(token));
+        Assert.DoesNotContain('+', token);
+        Assert.DoesNotContain('/', token);
+        Assert.DoesNotContain('=', token);
+
+        var bytes = System.Buffers.Text.Base64Url.DecodeFromChars(token);
+        Assert.Equal(0x08, bytes[0]); // field 1 varint
+        Assert.Equal(22, bytes[1]);   // ACTION_TRANSLATE = 22
+        var decoded = System.Text.Encoding.UTF8.GetString(bytes);
+        Assert.Contains("UgwW1S95-KHLW2bUI-14AaABAg", decoded, StringComparison.Ordinal);
+        Assert.Contains("Hello world", decoded, StringComparison.Ordinal);
+        Assert.Contains("es", decoded, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ParseTranslatedCommentTextExtractsTranslatedContentFromMutation()
+    {
+        using var doc = JsonDocument.Parse("""
+            {
+              "actionResults": [{ "status": "STATUS_SUCCEEDED" }],
+              "frameworkUpdates": {
+                "entityBatchUpdate": {
+                  "mutations": [
+                    {
+                      "entityKey": "EhpVZ3dXMVM5NS1LSExXMmJVSS0xNEFhQUJBZyAoKAE%3D",
+                      "type": "ENTITY_MUTATION_TYPE_UPDATE",
+                      "payload": {
+                        "commentEntityPayload": {
+                          "translatedContent": {
+                            "content": "Hola mundo"
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+            """);
+
+        var translated = CommentsHandler.ParseTranslatedCommentText(doc.RootElement);
+        Assert.Equal("Hola mundo", translated);
+    }
+
 
     [Fact]
     public void ParseSearchResponseExtractsSiblingContinuationOnFirstPage()

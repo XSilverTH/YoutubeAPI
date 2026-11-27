@@ -83,6 +83,9 @@ internal interface IYouTubeCommentsHandler
 
     Task<Page<Comment, CommentRepliesContinuation>> GetRepliesPageAsync(CommentRepliesContinuation continuation,
         CancellationToken cancellationToken);
+
+    Task<string> TranslateAsync(CommentId commentId, string text, string? targetLanguage,
+        CancellationToken cancellationToken);
 }
 
 internal interface IYouTubeFeedsHandler
