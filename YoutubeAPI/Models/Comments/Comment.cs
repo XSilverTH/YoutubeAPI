@@ -14,6 +14,9 @@ namespace YoutubeAPI.Models.Comments;
 /// <param name="IsPinned">Whether the comment is pinned by the creator.</param>
 /// <param name="IsHearted">Whether the comment has received a heart from the creator.</param>
 /// <param name="IsEdited">Whether the comment has been edited.</param>
+/// <param name="IsLiked">Whether the comment is liked by the authenticated user.</param>
+/// <param name="LikeAction">The InnerTube action token to like this comment, if available.</param>
+/// <param name="UnlikeAction">The InnerTube action token to unlike this comment, if available.</param>
 public sealed record Comment(
     CommentId Id,
     CommentAuthor Author,
@@ -23,4 +26,7 @@ public sealed record Comment(
     long? LikeCount,
     bool IsPinned,
     bool IsHearted,
-    bool IsEdited);
+    bool IsEdited,
+    bool IsLiked = false,
+    string? LikeAction = null,
+    string? UnlikeAction = null);

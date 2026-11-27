@@ -86,6 +86,8 @@ internal interface IYouTubeCommentsHandler
 
     Task<string> TranslateAsync(CommentId commentId, string text, string? targetLanguage,
         CancellationToken cancellationToken);
+
+    Task PerformActionAsync(string action, CancellationToken cancellationToken);
 }
 
 internal interface IYouTubeFeedsHandler

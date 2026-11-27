@@ -107,6 +107,21 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
         return translated ?? throw new YouTubeProtocolException("Translated comment text was not returned by YouTube.");
     }
 
+    public async Task PerformActionAsync(string action, CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(action);
+
+        using var doc = await session.PostInnerTubeAsync(
+            "comment/perform_comment_action",
+            writer =>
+            {
+                writer.WriteStartArray("actions");
+                writer.WriteStringValue(action);
+                writer.WriteEndArray();
+            },
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+    }
+
     internal static string BuildTranslateActionToken(string commentId, string text, string targetLanguage)
     {
         var textBytes = Encoding.UTF8.GetBytes(text);
@@ -473,6 +488,19 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
         var isEdited = text.Contains("(edited)", StringComparison.OrdinalIgnoreCase) || cr.GetText("publishedTimeText")
             .Contains("(edited)", StringComparison.OrdinalIgnoreCase);
 
+        var isLiked = false;
+        string? likeAction = null;
+        string? unlikeAction = null;
+        if (ab.ValueKind == JsonValueKind.Object &&
+            ab.TryGetProperty("commentActionButtonsRenderer", out var actionCabr) &&
+            actionCabr.TryGetProperty("likeButton", out var likeBtn) &&
+            likeBtn.TryGetProperty("toggleButtonRenderer", out var tbr))
+        {
+            isLiked = tbr.TryGetProperty("isToggled", out var it) && it.ValueKind == JsonValueKind.True;
+            likeAction = ExtractPerformCommentAction(tbr.GetPropertyOrDefault("defaultServiceEndpoint"));
+            unlikeAction = ExtractPerformCommentAction(tbr.GetPropertyOrDefault("toggledServiceEndpoint"));
+        }
+
         return new Comment(
             commentId,
             author,
@@ -482,7 +510,29 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
             likeCount,
             isPinned,
             isHearted,
-            isEdited);
+            isEdited,
+            isLiked,
+            likeAction,
+            unlikeAction);
+    }
+
+    private static string? ExtractPerformCommentAction(JsonElement endpoint)
+    {
+        if (endpoint.ValueKind != JsonValueKind.Object)
+            return null;
+
+        if (endpoint.TryGetProperty("performCommentActionEndpoint", out var pcae) &&
+            pcae.TryGetProperty("action", out var actionEl) &&
+            actionEl.ValueKind == JsonValueKind.String)
+            return actionEl.GetString();
+
+        if (endpoint.TryGetProperty("innertubeCommand", out var itc) &&
+            itc.TryGetProperty("performCommentActionEndpoint", out var innerPcae) &&
+            innerPcae.TryGetProperty("action", out var innerActionEl) &&
+            innerActionEl.ValueKind == JsonValueKind.String)
+            return innerActionEl.GetString();
+
+        return null;
     }
 
     private static Comment? ParseCommentFromViewModel(JsonElement cvm, Dictionary<string, JsonElement> entityMap)
@@ -539,6 +589,32 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
             var isHearted = toolbar.TryGetProperty("heartActiveTooltip", out _);
             var isEdited = text.Contains("(edited)", StringComparison.OrdinalIgnoreCase);
 
+            var isLiked = false;
+            var toolbarStateKey = cvm.TryGetProperty("toolbarStateKey", out var tsk) ? tsk.GetString() : null;
+            if (!string.IsNullOrEmpty(toolbarStateKey) &&
+                entityMap.TryGetValue(toolbarStateKey, out var stateEntity) &&
+                stateEntity.TryGetProperty("likeState", out var likeStateEl))
+            {
+                isLiked = string.Equals(likeStateEl.GetString(), "TOOLBAR_LIKE_STATE_LIKED", StringComparison.Ordinal);
+            }
+
+            string? likeAction = null;
+            string? unlikeAction = null;
+            var toolbarSurfaceKey = cvm.TryGetProperty("toolbarSurfaceKey", out var tsurf) ? tsurf.GetString() : null;
+            if (!string.IsNullOrEmpty(toolbarSurfaceKey) &&
+                entityMap.TryGetValue(toolbarSurfaceKey, out var surfaceEntity))
+            {
+                likeAction = ExtractPerformCommentAction(surfaceEntity.GetPropertyOrDefault("likeCommand"));
+                unlikeAction = ExtractPerformCommentAction(surfaceEntity.GetPropertyOrDefault("unlikeCommand"));
+            }
+
+            if (isLiked)
+            {
+                var likedText = toolbar.GetText("likeCountLiked");
+                if (!string.IsNullOrEmpty(likedText) && InnerTubeElement.ParseCount(likedText) is { } likedCount)
+                    likeCount = likedCount;
+            }
+
             return new Comment(
                 commentId,
                 author,
@@ -548,7 +624,10 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
                 likeCount,
                 isPinned,
                 isHearted,
-                isEdited);
+                isEdited,
+                isLiked,
+                likeAction,
+                unlikeAction);
         }
 
         if (string.IsNullOrEmpty(commentIdStr) || !CommentId.TryParse(commentIdStr, out var fallbackId)) return null;
@@ -588,6 +667,16 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
             {
                 var entityKey = csep.TryGetProperty("key", out var k) ? k.GetString() : key;
                 if (!string.IsNullOrEmpty(entityKey)) map[entityKey] = csep;
+            }
+            else if (payload.TryGetProperty("engagementToolbarSurfaceEntityPayload", out var etsep))
+            {
+                var entityKey = etsep.TryGetProperty("key", out var k) ? k.GetString() : key;
+                if (!string.IsNullOrEmpty(entityKey)) map[entityKey] = etsep;
+            }
+            else if (payload.TryGetProperty("engagementToolbarStateEntityPayload", out var etstate))
+            {
+                var entityKey = etstate.TryGetProperty("key", out var k) ? k.GetString() : key;
+                if (!string.IsNullOrEmpty(entityKey)) map[entityKey] = etstate;
             }
         }
 

@@ -93,4 +93,19 @@ public sealed class YouTubeCommentsClient
             ? throw new NotSupportedException("Comments handler is not configured.")
             : _handler.TranslateAsync(commentId, text, targetLanguage, cancellationToken);
     }
+
+    /// <summary>
+    ///     Performs a comment action (such as liking or unliking a comment) using an InnerTube action token.
+    /// </summary>
+    /// <param name="action">The InnerTube <c>performCommentActionEndpoint.action</c> token.</param>
+    /// <param name="cancellationToken">A token to cancel the asynchronous operation.</param>
+    /// <exception cref="NotSupportedException">Thrown when no underlying handler is configured.</exception>
+    public Task PerformActionAsync(
+        string action,
+        CancellationToken cancellationToken = default)
+    {
+        return _handler == null
+            ? throw new NotSupportedException("Comments handler is not configured.")
+            : _handler.PerformActionAsync(action, cancellationToken);
+    }
 }
