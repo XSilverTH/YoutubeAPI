@@ -17,6 +17,8 @@ namespace YoutubeAPI.Models.Comments;
 /// <param name="IsLiked">Whether the comment is liked by the authenticated user.</param>
 /// <param name="LikeAction">The InnerTube action token to like this comment, if available.</param>
 /// <param name="UnlikeAction">The InnerTube action token to unlike this comment, if available.</param>
+/// <param name="UpdateAction">The InnerTube <c>updateCommentParams</c> token to edit this comment, if available.</param>
+/// <param name="DeleteAction">The InnerTube action token to delete this comment, if available.</param>
 public sealed record Comment(
     CommentId Id,
     CommentAuthor Author,
@@ -29,4 +31,6 @@ public sealed record Comment(
     bool IsEdited,
     bool IsLiked = false,
     string? LikeAction = null,
-    string? UnlikeAction = null);
+    string? UnlikeAction = null,
+    string? UpdateAction = null,
+    string? DeleteAction = null);

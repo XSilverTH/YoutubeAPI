@@ -12,6 +12,9 @@ namespace YoutubeAPI.Infrastructure;
 
 internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommentsHandler
 {
+    private readonly Lock _createParamsGate = new();
+    private readonly Dictionary<string, string> _createCommentParamsByVideoId = new(StringComparer.Ordinal);
+
     public async Task<Page<CommentThread, CommentThreadsContinuation>> GetThreadsPageAsync(
         VideoId videoId,
         CommentSort sort,
@@ -35,6 +38,7 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
         var commentsRoot = commentsDoc.RootElement;
+        CacheCreateCommentParams(videoId.Value, commentsRoot);
 
         // If Newest sort requested, check if sort menu has a specific continuation token for Newest
         if (sort != CommentSort.Newest) return ParseCommentThreadsResponse(commentsRoot, videoId.Value, sort);
@@ -120,6 +124,249 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
                 writer.WriteEndArray();
             },
             cancellationToken: cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<Comment> CreateCommentAsync(
+        VideoId videoId,
+        string text,
+        CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(text);
+        session.EnsureAuthenticated();
+
+        var createCommentParams = await GetOrFetchCreateCommentParamsAsync(videoId, cancellationToken)
+            .ConfigureAwait(false);
+        if (string.IsNullOrEmpty(createCommentParams))
+            throw new YouTubeProtocolException(
+                "Comment creation parameters were not returned by YouTube for this video.");
+
+        using var doc = await session.PostInnerTubeAsync(
+            "comment/create_comment",
+            writer =>
+            {
+                writer.WriteString("createCommentParams", createCommentParams);
+                writer.WriteString("commentText", text);
+            },
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+
+        return ParseCreatedComment(doc.RootElement, text);
+    }
+
+    public async Task<Comment> UpdateCommentAsync(
+        string updateAction,
+        string text,
+        CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(updateAction);
+        ArgumentException.ThrowIfNullOrWhiteSpace(text);
+        session.EnsureAuthenticated();
+
+        using var doc = await session.PostInnerTubeAsync(
+            "comment/update_comment",
+            writer =>
+            {
+                writer.WriteString("updateCommentParams", updateAction);
+                writer.WriteString("commentText", text);
+            },
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+
+        return ParseCreatedComment(doc.RootElement, text);
+    }
+
+    private async Task<string?> GetOrFetchCreateCommentParamsAsync(
+        VideoId videoId,
+        CancellationToken cancellationToken)
+    {
+        lock (_createParamsGate)
+        {
+            if (_createCommentParamsByVideoId.TryGetValue(videoId.Value, out var cached) &&
+                !string.IsNullOrEmpty(cached))
+                return cached;
+        }
+
+        using var nextDoc = await session.GetCachedVideoNextDocumentAsync(videoId, cancellationToken)
+            .ConfigureAwait(false);
+        var nextRoot = nextDoc.RootElement;
+        CheckIfCommentsDisabled(nextRoot);
+
+        var initialCommentsToken = FindInitialCommentsToken(nextRoot);
+        if (string.IsNullOrEmpty(initialCommentsToken))
+            return null;
+
+        using var commentsDoc = await session.PostInnerTubeAsync(
+            "next",
+            writer => { writer.WriteString("continuation", initialCommentsToken); },
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+
+        return CacheCreateCommentParams(videoId.Value, commentsDoc.RootElement);
+    }
+
+    private string? CacheCreateCommentParams(string videoId, JsonElement root)
+    {
+        var createParams = ExtractCreateCommentParams(root);
+        lock (_createParamsGate)
+        {
+            if (!string.IsNullOrEmpty(createParams))
+                _createCommentParamsByVideoId[videoId] = createParams;
+            else
+                _createCommentParamsByVideoId.Remove(videoId);
+        }
+
+        return createParams;
+    }
+
+    internal static string? ExtractCreateCommentParams(JsonElement root)
+    {
+        if (!root.TryGetProperty("onResponseReceivedEndpoints", out var endpoints) ||
+            endpoints.ValueKind != JsonValueKind.Array)
+            return null;
+
+        foreach (var ep in endpoints.EnumerateArray())
+        {
+            var cmd = ep.GetPropertyOrDefault("reloadContinuationItemsCommand");
+            if (cmd.ValueKind != JsonValueKind.Object)
+                cmd = ep.GetPropertyOrDefault("appendContinuationItemsAction");
+
+            if (!cmd.TryGetProperty("continuationItems", out var items) ||
+                items.ValueKind != JsonValueKind.Array)
+                continue;
+
+            foreach (var item in items.EnumerateArray())
+            {
+                if (!item.TryGetProperty("commentsHeaderRenderer", out var chr))
+                    continue;
+
+                if (chr.TryGetProperty("createRenderer", out var createRenderer) &&
+                    createRenderer.TryGetProperty("commentSimpleboxRenderer", out var simplebox) &&
+                    simplebox.TryGetProperty("submitButton", out var submitButton) &&
+                    submitButton.TryGetProperty("buttonRenderer", out var buttonRenderer) &&
+                    buttonRenderer.TryGetProperty("serviceEndpoint", out var serviceEndpoint) &&
+                    serviceEndpoint.TryGetProperty("createCommentEndpoint", out var createEndpoint) &&
+                    createEndpoint.TryGetProperty("createCommentParams", out var paramsEl) &&
+                    paramsEl.ValueKind == JsonValueKind.String)
+                {
+                    var value = paramsEl.GetString();
+                    if (!string.IsNullOrEmpty(value))
+                        return value;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    internal static Comment ParseCreatedComment(JsonElement root, string submittedText)
+    {
+        var succeeded = false;
+        if (root.TryGetProperty("actionResult", out var actionResult) &&
+            actionResult.TryGetProperty("status", out var statusEl) &&
+            statusEl.ValueKind == JsonValueKind.String)
+        {
+            var status = statusEl.GetString();
+            if (!string.Equals(status, "STATUS_SUCCEEDED", StringComparison.OrdinalIgnoreCase))
+                throw new YouTubeProtocolException($"YouTube rejected the comment (status: {status}).");
+
+            succeeded = true;
+        }
+
+        var entityMap = BuildEntityMap(root);
+
+        if (root.TryGetProperty("actions", out var actions) && actions.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var action in actions.EnumerateArray())
+            {
+                if (!action.TryGetProperty("createCommentAction", out var cca) &&
+                    !action.TryGetProperty("updateCommentAction", out cca))
+                    continue;
+
+                if (!cca.TryGetProperty("contents", out var contents))
+                    continue;
+
+                if (contents.TryGetProperty("commentThreadRenderer", out var ctr))
+                {
+                    var thread = ParseCommentThread(ctr, entityMap);
+                    if (thread is not null)
+                        return thread.TopLevel;
+                }
+
+                if (contents.TryGetProperty("commentRenderer", out var cr))
+                {
+                    var comment = ParseCommentFromRenderer(cr);
+                    if (comment is not null)
+                        return comment;
+                }
+
+                if (contents.TryGetProperty("commentViewModel", out var cvm))
+                {
+                    var comment = ParseCommentFromViewModel(cvm, entityMap);
+                    if (comment is not null)
+                        return comment;
+                }
+            }
+        }
+
+        if (root.TryGetProperty("onResponseReceivedEndpoints", out var endpoints) &&
+            endpoints.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var ep in endpoints.EnumerateArray())
+            {
+                var cmd = ep.GetPropertyOrDefault("reloadContinuationItemsCommand");
+                if (cmd.ValueKind != JsonValueKind.Object)
+                    cmd = ep.GetPropertyOrDefault("appendContinuationItemsAction");
+
+                if (!cmd.TryGetProperty("continuationItems", out var items) ||
+                    items.ValueKind != JsonValueKind.Array)
+                    continue;
+
+                foreach (var item in items.EnumerateArray())
+                {
+                    if (item.TryGetProperty("commentThreadRenderer", out var ctr))
+                    {
+                        var thread = ParseCommentThread(ctr, entityMap);
+                        if (thread is not null)
+                            return thread.TopLevel;
+                    }
+                    else if (item.TryGetProperty("commentRenderer", out var cr))
+                    {
+                        var comment = ParseCommentFromRenderer(cr);
+                        if (comment is not null)
+                            return comment;
+                    }
+                    else if (item.TryGetProperty("commentViewModel", out var cvm))
+                    {
+                        var comment = ParseCommentFromViewModel(cvm, entityMap);
+                        if (comment is not null)
+                            return comment;
+                    }
+                }
+            }
+        }
+
+        foreach (var entity in entityMap.Values)
+        {
+            if (!entity.TryGetProperty("properties", out _))
+                continue;
+
+            var comment = ParseCommentFromEntityPayload(entity, default, entityMap);
+            if (comment is not null)
+                return comment;
+        }
+
+        if (succeeded)
+        {
+            return new Comment(
+                new CommentId($"local-{Guid.NewGuid():N}"),
+                new CommentAuthor(null, "You", null, null),
+                submittedText,
+                "Just now",
+                DateTimeOffset.UtcNow,
+                0,
+                false,
+                false,
+                false);
+        }
+
+        throw new YouTubeProtocolException("YouTube did not return the created comment.");
     }
 
     internal static string BuildTranslateActionToken(string commentId, string text, string targetLanguage)
@@ -501,6 +748,8 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
             unlikeAction = ExtractPerformCommentAction(tbr.GetPropertyOrDefault("toggledServiceEndpoint"));
         }
 
+        var (updateAction, deleteAction) = ExtractManagementActions(cr.GetPropertyOrDefault("actionMenu"));
+
         return new Comment(
             commentId,
             author,
@@ -513,7 +762,9 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
             isEdited,
             isLiked,
             likeAction,
-            unlikeAction);
+            unlikeAction,
+            updateAction,
+            deleteAction);
     }
 
     private static string? ExtractPerformCommentAction(JsonElement endpoint)
@@ -556,79 +807,7 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
                 }
 
         if (entity.ValueKind == JsonValueKind.Object)
-        {
-            var props = entity.GetPropertyOrDefault("properties");
-            if (string.IsNullOrEmpty(commentIdStr))
-                commentIdStr = props.TryGetProperty("commentId", out var pCid) ? pCid.GetString() : null;
-
-            if (string.IsNullOrEmpty(commentIdStr) || !CommentId.TryParse(commentIdStr, out var commentId))
-                return null;
-
-            var text = props.GetPropertyOrDefault("content").GetText("content");
-            var publishedText = props.GetText("publishedTime");
-            var publishedAt = InnerTubeElement.ParseRelativeDate(publishedText);
-
-            var authorEl = entity.GetPropertyOrDefault("author");
-            var authorName = authorEl.GetText("displayName");
-            var channelIdStr = authorEl.TryGetProperty("channelId", out var chIdEl) ? chIdEl.GetString() : null;
-            var channelId = ChannelId.TryParse(channelIdStr, out var cidVal) ? cidVal : (ChannelId?)null;
-
-            Thumbnail? avatar = null;
-            var avatarUrl = authorEl.TryGetProperty("avatarThumbnailUrl", out var avUrlEl) ? avUrlEl.GetString() : null;
-            if (!string.IsNullOrEmpty(avatarUrl) && Uri.TryCreate(avatarUrl, UriKind.Absolute, out var avUri))
-                avatar = new Thumbnail(avUri, 88, 88);
-
-            var author = new CommentAuthor(channelId, authorName,
-                channelId != null ? new Uri($"https://www.youtube.com/channel/{channelId}") : null, avatar);
-
-            var toolbar = entity.GetPropertyOrDefault("toolbar");
-            var likeText = toolbar.GetText("likeCountNotliked");
-            var likeCount = InnerTubeElement.ParseCount(likeText);
-
-            var isPinned = cvm.TryGetProperty("pinnedText", out var pt) && !string.IsNullOrEmpty(pt.GetString());
-            var isHearted = toolbar.TryGetProperty("heartActiveTooltip", out _);
-            var isEdited = text.Contains("(edited)", StringComparison.OrdinalIgnoreCase);
-
-            var isLiked = false;
-            var toolbarStateKey = cvm.TryGetProperty("toolbarStateKey", out var tsk) ? tsk.GetString() : null;
-            if (!string.IsNullOrEmpty(toolbarStateKey) &&
-                entityMap.TryGetValue(toolbarStateKey, out var stateEntity) &&
-                stateEntity.TryGetProperty("likeState", out var likeStateEl))
-            {
-                isLiked = string.Equals(likeStateEl.GetString(), "TOOLBAR_LIKE_STATE_LIKED", StringComparison.Ordinal);
-            }
-
-            string? likeAction = null;
-            string? unlikeAction = null;
-            var toolbarSurfaceKey = cvm.TryGetProperty("toolbarSurfaceKey", out var tsurf) ? tsurf.GetString() : null;
-            if (!string.IsNullOrEmpty(toolbarSurfaceKey) &&
-                entityMap.TryGetValue(toolbarSurfaceKey, out var surfaceEntity))
-            {
-                likeAction = ExtractPerformCommentAction(surfaceEntity.GetPropertyOrDefault("likeCommand"));
-                unlikeAction = ExtractPerformCommentAction(surfaceEntity.GetPropertyOrDefault("unlikeCommand"));
-            }
-
-            if (isLiked)
-            {
-                var likedText = toolbar.GetText("likeCountLiked");
-                if (!string.IsNullOrEmpty(likedText) && InnerTubeElement.ParseCount(likedText) is { } likedCount)
-                    likeCount = likedCount;
-            }
-
-            return new Comment(
-                commentId,
-                author,
-                text,
-                publishedText,
-                publishedAt,
-                likeCount,
-                isPinned,
-                isHearted,
-                isEdited,
-                isLiked,
-                likeAction,
-                unlikeAction);
-        }
+            return ParseCommentFromEntityPayload(entity, cvm, entityMap, commentIdStr);
 
         if (string.IsNullOrEmpty(commentIdStr) || !CommentId.TryParse(commentIdStr, out var fallbackId)) return null;
         {
@@ -644,6 +823,228 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
                 false,
                 false);
         }
+    }
+
+    private static Comment? ParseCommentFromEntityPayload(
+        JsonElement entity,
+        JsonElement cvm,
+        Dictionary<string, JsonElement> entityMap,
+        string? commentIdStr = null)
+    {
+        var props = entity.GetPropertyOrDefault("properties");
+        if (string.IsNullOrEmpty(commentIdStr))
+            commentIdStr = props.TryGetProperty("commentId", out var pCid) ? pCid.GetString() : null;
+
+        if (string.IsNullOrEmpty(commentIdStr) || !CommentId.TryParse(commentIdStr, out var commentId))
+            return null;
+
+        var text = props.GetPropertyOrDefault("content").GetText("content");
+        var publishedText = props.GetText("publishedTime");
+        var publishedAt = InnerTubeElement.ParseRelativeDate(publishedText);
+
+        var authorEl = entity.GetPropertyOrDefault("author");
+        var authorName = authorEl.GetText("displayName");
+        var channelIdStr = authorEl.TryGetProperty("channelId", out var chIdEl) ? chIdEl.GetString() : null;
+        var channelId = ChannelId.TryParse(channelIdStr, out var cidVal) ? cidVal : (ChannelId?)null;
+
+        Thumbnail? avatar = null;
+        var avatarUrl = authorEl.TryGetProperty("avatarThumbnailUrl", out var avUrlEl) ? avUrlEl.GetString() : null;
+        if (!string.IsNullOrEmpty(avatarUrl) && Uri.TryCreate(avatarUrl, UriKind.Absolute, out var avUri))
+            avatar = new Thumbnail(avUri, 88, 88);
+
+        var author = new CommentAuthor(channelId, authorName,
+            channelId != null ? new Uri($"https://www.youtube.com/channel/{channelId}") : null, avatar);
+
+        var toolbar = entity.GetPropertyOrDefault("toolbar");
+        var likeText = toolbar.GetText("likeCountNotliked");
+        var likeCount = InnerTubeElement.ParseCount(likeText);
+
+        var hasViewModel = cvm.ValueKind == JsonValueKind.Object;
+        var isPinned = hasViewModel && cvm.TryGetProperty("pinnedText", out var pt) && !string.IsNullOrEmpty(pt.GetString());
+        var isHearted = toolbar.TryGetProperty("heartActiveTooltip", out _);
+        var isEdited = text.Contains("(edited)", StringComparison.OrdinalIgnoreCase);
+
+        var isLiked = false;
+        var toolbarStateKey = hasViewModel && cvm.TryGetProperty("toolbarStateKey", out var tsk) ? tsk.GetString() : null;
+        if (!string.IsNullOrEmpty(toolbarStateKey) &&
+            entityMap.TryGetValue(toolbarStateKey, out var stateEntity) &&
+            stateEntity.TryGetProperty("likeState", out var likeStateEl))
+        {
+            isLiked = string.Equals(likeStateEl.GetString(), "TOOLBAR_LIKE_STATE_LIKED", StringComparison.Ordinal);
+        }
+
+        string? likeAction = null;
+        string? unlikeAction = null;
+        var toolbarSurfaceKey = hasViewModel && cvm.TryGetProperty("toolbarSurfaceKey", out var tsurf)
+            ? tsurf.GetString()
+            : hasViewModel && cvm.TryGetProperty("surfaceKeys", out var sk1) &&
+              sk1.TryGetProperty("toolbarSurfaceKey", out var tsurf2)
+                ? tsurf2.GetString()
+                : null;
+        JsonElement toolbarSurfaceEntity = default;
+        if (!string.IsNullOrEmpty(toolbarSurfaceKey) &&
+            entityMap.TryGetValue(toolbarSurfaceKey, out toolbarSurfaceEntity))
+        {
+            likeAction = ExtractPerformCommentAction(toolbarSurfaceEntity.GetPropertyOrDefault("likeCommand"));
+            unlikeAction = ExtractPerformCommentAction(toolbarSurfaceEntity.GetPropertyOrDefault("unlikeCommand"));
+        }
+
+        if (isLiked)
+        {
+            var likedText = toolbar.GetText("likeCountLiked");
+            if (!string.IsNullOrEmpty(likedText) && InnerTubeElement.ParseCount(likedText) is { } likedCount)
+                likeCount = likedCount;
+        }
+
+        string? updateAction = null;
+        string? deleteAction = null;
+        var commentSurfaceKey = hasViewModel && cvm.TryGetProperty("commentSurfaceKey", out var csk)
+            ? csk.GetString()
+            : hasViewModel && cvm.TryGetProperty("surfaceKeys", out var sk2) &&
+              sk2.TryGetProperty("commentSurfaceKey", out var csk2)
+                ? csk2.GetString()
+                : null;
+        if (!string.IsNullOrEmpty(commentSurfaceKey) &&
+            entityMap.TryGetValue(commentSurfaceKey, out var commentSurfaceEntity))
+        {
+            (updateAction, deleteAction) = ExtractManagementActions(commentSurfaceEntity);
+        }
+
+        if ((updateAction is null || deleteAction is null) &&
+            toolbarSurfaceEntity.ValueKind == JsonValueKind.Object)
+        {
+            var (tu, td) = ExtractManagementActions(toolbarSurfaceEntity);
+            updateAction ??= tu;
+            deleteAction ??= td;
+        }
+
+        if ((updateAction is null || deleteAction is null) && hasViewModel)
+        {
+            var (cu, cd) = ExtractManagementActions(cvm);
+            updateAction ??= cu;
+            deleteAction ??= cd;
+        }
+
+        if (updateAction is null || deleteAction is null)
+        {
+            var (eu, ed) = ExtractManagementActions(entity);
+            updateAction ??= eu;
+            deleteAction ??= ed;
+        }
+
+        return new Comment(
+            commentId,
+            author,
+            text,
+            publishedText,
+            publishedAt,
+            likeCount,
+            isPinned,
+            isHearted,
+            isEdited,
+            isLiked,
+            likeAction,
+            unlikeAction,
+            updateAction,
+            deleteAction);
+    }
+
+    private static (string? UpdateAction, string? DeleteAction) ExtractManagementActions(JsonElement menuRoot)
+    {
+        if (menuRoot.ValueKind != JsonValueKind.Object)
+            return (null, null);
+
+        string? updateAction = null;
+        string? deleteAction = null;
+        ScanManagementActions(menuRoot, false, ref updateAction, ref deleteAction, 0);
+        return (updateAction, deleteAction);
+    }
+
+    private static void ScanManagementActions(
+        JsonElement element,
+        bool inDeleteContext,
+        ref string? updateAction,
+        ref string? deleteAction,
+        int depth)
+    {
+        if (depth > 40 || (updateAction is not null && deleteAction is not null))
+            return;
+
+        if (element.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in element.EnumerateArray())
+                ScanManagementActions(item, inDeleteContext, ref updateAction, ref deleteAction, depth + 1);
+            return;
+        }
+
+        if (element.ValueKind != JsonValueKind.Object)
+            return;
+
+        if (updateAction is null &&
+            element.TryGetProperty("updateCommentEndpoint", out var uce) &&
+            uce.TryGetProperty("updateCommentParams", out var ucp) &&
+            ucp.ValueKind == JsonValueKind.String)
+        {
+            var value = ucp.GetString();
+            if (!string.IsNullOrEmpty(value))
+                updateAction = value;
+        }
+
+        var nextDeleteContext = inDeleteContext || IsDeleteMenuItem(element);
+
+        if (deleteAction is null &&
+            nextDeleteContext &&
+            element.TryGetProperty("performCommentActionEndpoint", out var pcae) &&
+            pcae.TryGetProperty("action", out var actionEl) &&
+            actionEl.ValueKind == JsonValueKind.String)
+        {
+            var value = actionEl.GetString();
+            if (!string.IsNullOrEmpty(value))
+                deleteAction = value;
+        }
+
+        foreach (var prop in element.EnumerateObject())
+        {
+            if (prop.Value.ValueKind is JsonValueKind.Object or JsonValueKind.Array)
+                ScanManagementActions(prop.Value, nextDeleteContext, ref updateAction, ref deleteAction, depth + 1);
+        }
+    }
+
+    private static bool IsDeleteMenuItem(JsonElement element)
+    {
+        if (element.TryGetProperty("text", out var textEl) &&
+            string.Equals(textEl.GetText().Trim(), "Delete", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        if (element.TryGetProperty("title", out var titleEl) &&
+            string.Equals(titleEl.GetText().Trim(), "Delete", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        if (element.TryGetProperty("icon", out var iconEl) &&
+            iconEl.TryGetProperty("iconType", out var iconTypeEl) &&
+            iconTypeEl.GetString() is { } iconType &&
+            (string.Equals(iconType, "DELETE", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(iconType, "TRASH", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(iconType, "OUTLINE_TRASH", StringComparison.OrdinalIgnoreCase)))
+            return true;
+
+        if (element.TryGetProperty("leadingImage", out var leadingImage) &&
+            leadingImage.TryGetProperty("sources", out var sources) &&
+            sources.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var source in sources.EnumerateArray())
+            {
+                if (source.TryGetProperty("clientResource", out var cr) &&
+                    cr.TryGetProperty("imageName", out var imgNameEl) &&
+                    imgNameEl.GetString() is { } imgName &&
+                    (string.Equals(imgName, "DELETE", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(imgName, "TRASH", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(imgName, "OUTLINE_TRASH", StringComparison.OrdinalIgnoreCase)))
+                    return true;
+            }
+        }
+
+        return false;
     }
 
     private static Dictionary<string, JsonElement> BuildEntityMap(JsonElement root)

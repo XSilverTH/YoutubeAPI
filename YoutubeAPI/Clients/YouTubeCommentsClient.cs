@@ -108,4 +108,53 @@ public sealed class YouTubeCommentsClient
             ? throw new NotSupportedException("Comments handler is not configured.")
             : _handler.PerformActionAsync(action, cancellationToken);
     }
+
+    /// <summary>
+    ///     Posts a new top-level comment on a YouTube video.
+    /// </summary>
+    /// <param name="videoId">The target video identifier.</param>
+    /// <param name="text">The comment text to post.</param>
+    /// <param name="cancellationToken">A token to cancel the asynchronous operation.</param>
+    /// <returns>A task yielding the created <see cref="Comment" />.</returns>
+    /// <exception cref="NotSupportedException">Thrown when no underlying handler is configured.</exception>
+    public Task<Comment> CreateCommentAsync(
+        VideoId videoId,
+        string text,
+        CancellationToken cancellationToken = default)
+    {
+        return _handler == null
+            ? throw new NotSupportedException("Comments handler is not configured.")
+            : _handler.CreateCommentAsync(videoId, text, cancellationToken);
+    }
+
+    /// <summary>
+    ///     Updates the text of an existing comment using its InnerTube <c>updateCommentParams</c> token.
+    /// </summary>
+    /// <param name="updateAction">The InnerTube <c>updateCommentEndpoint.updateCommentParams</c> token.</param>
+    /// <param name="text">The updated comment text.</param>
+    /// <param name="cancellationToken">A token to cancel the asynchronous operation.</param>
+    /// <returns>A task yielding the updated <see cref="Comment" />.</returns>
+    /// <exception cref="NotSupportedException">Thrown when no underlying handler is configured.</exception>
+    public Task<Comment> UpdateCommentAsync(
+        string updateAction,
+        string text,
+        CancellationToken cancellationToken = default)
+    {
+        return _handler == null
+            ? throw new NotSupportedException("Comments handler is not configured.")
+            : _handler.UpdateCommentAsync(updateAction, text, cancellationToken);
+    }
+
+    /// <summary>
+    ///     Deletes a comment using its InnerTube delete action token.
+    /// </summary>
+    /// <param name="deleteAction">The InnerTube <c>performCommentActionEndpoint.action</c> token.</param>
+    /// <param name="cancellationToken">A token to cancel the asynchronous operation.</param>
+    /// <exception cref="NotSupportedException">Thrown when no underlying handler is configured.</exception>
+    public Task DeleteCommentAsync(
+        string deleteAction,
+        CancellationToken cancellationToken = default)
+    {
+        return PerformActionAsync(deleteAction, cancellationToken);
+    }
 }

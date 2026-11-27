@@ -88,6 +88,10 @@ internal interface IYouTubeCommentsHandler
         CancellationToken cancellationToken);
 
     Task PerformActionAsync(string action, CancellationToken cancellationToken);
+
+    Task<Comment> CreateCommentAsync(VideoId videoId, string text, CancellationToken cancellationToken);
+
+    Task<Comment> UpdateCommentAsync(string updateAction, string text, CancellationToken cancellationToken);
 }
 
 internal interface IYouTubeFeedsHandler
