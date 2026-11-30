@@ -152,6 +152,27 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
         return ParseCreatedComment(doc.RootElement, text);
     }
 
+    public async Task<Comment> CreateReplyAsync(
+        string replyAction,
+        string text,
+        CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(replyAction);
+        ArgumentException.ThrowIfNullOrWhiteSpace(text);
+        session.EnsureAuthenticated();
+
+        using var doc = await session.PostInnerTubeAsync(
+            "comment/create_comment_reply",
+            writer =>
+            {
+                writer.WriteString("createReplyParams", replyAction);
+                writer.WriteString("commentText", text);
+            },
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+
+        return ParseCreatedComment(doc.RootElement, text);
+    }
+
     public async Task<Comment> UpdateCommentAsync(
         string updateAction,
         string text,
@@ -276,6 +297,7 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
             foreach (var action in actions.EnumerateArray())
             {
                 if (!action.TryGetProperty("createCommentAction", out var cca) &&
+                    !action.TryGetProperty("createCommentReplyAction", out cca) &&
                     !action.TryGetProperty("updateCommentAction", out cca))
                     continue;
 
@@ -749,6 +771,7 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
         }
 
         var (updateAction, deleteAction) = ExtractManagementActions(cr.GetPropertyOrDefault("actionMenu"));
+        var replyAction = ab.ValueKind == JsonValueKind.Object ? ExtractCreateReplyParams(ab) : null;
 
         return new Comment(
             commentId,
@@ -764,7 +787,8 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
             likeAction,
             unlikeAction,
             updateAction,
-            deleteAction);
+            deleteAction,
+            replyAction);
     }
 
     private static string? ExtractPerformCommentAction(JsonElement endpoint)
@@ -898,6 +922,7 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
 
         string? updateAction = null;
         string? deleteAction = null;
+        string? replyAction = null;
         var commentSurfaceKey = hasViewModel && cvm.TryGetProperty("commentSurfaceKey", out var csk)
             ? csk.GetString()
             : hasViewModel && cvm.TryGetProperty("surfaceKeys", out var sk2) &&
@@ -908,21 +933,31 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
             entityMap.TryGetValue(commentSurfaceKey, out var commentSurfaceEntity))
         {
             (updateAction, deleteAction) = ExtractManagementActions(commentSurfaceEntity);
+            replyAction = ExtractCreateReplyParams(commentSurfaceEntity);
         }
 
-        if ((updateAction is null || deleteAction is null) &&
-            toolbarSurfaceEntity.ValueKind == JsonValueKind.Object)
+        if (toolbarSurfaceEntity.ValueKind == JsonValueKind.Object)
         {
-            var (tu, td) = ExtractManagementActions(toolbarSurfaceEntity);
-            updateAction ??= tu;
-            deleteAction ??= td;
+            if (updateAction is null || deleteAction is null)
+            {
+                var (tu, td) = ExtractManagementActions(toolbarSurfaceEntity);
+                updateAction ??= tu;
+                deleteAction ??= td;
+            }
+
+            replyAction ??= ExtractCreateReplyParams(toolbarSurfaceEntity);
         }
 
-        if ((updateAction is null || deleteAction is null) && hasViewModel)
+        if (hasViewModel)
         {
-            var (cu, cd) = ExtractManagementActions(cvm);
-            updateAction ??= cu;
-            deleteAction ??= cd;
+            if (updateAction is null || deleteAction is null)
+            {
+                var (cu, cd) = ExtractManagementActions(cvm);
+                updateAction ??= cu;
+                deleteAction ??= cd;
+            }
+
+            replyAction ??= ExtractCreateReplyParams(cvm);
         }
 
         if (updateAction is null || deleteAction is null)
@@ -931,6 +966,8 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
             updateAction ??= eu;
             deleteAction ??= ed;
         }
+
+        replyAction ??= ExtractCreateReplyParams(entity);
 
         return new Comment(
             commentId,
@@ -946,7 +983,50 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
             likeAction,
             unlikeAction,
             updateAction,
-            deleteAction);
+            deleteAction,
+            replyAction);
+    }
+
+    internal static string? ExtractCreateReplyParams(JsonElement element, int depth = 0)
+    {
+        if (depth > 24)
+            return null;
+
+        if (element.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in element.EnumerateArray())
+            {
+                var found = ExtractCreateReplyParams(item, depth + 1);
+                if (!string.IsNullOrEmpty(found))
+                    return found;
+            }
+
+            return null;
+        }
+
+        if (element.ValueKind != JsonValueKind.Object)
+            return null;
+
+        if (element.TryGetProperty("createCommentReplyEndpoint", out var ccre) &&
+            ccre.TryGetProperty("createReplyParams", out var crp) &&
+            crp.ValueKind == JsonValueKind.String)
+        {
+            var value = crp.GetString();
+            if (!string.IsNullOrEmpty(value))
+                return value;
+        }
+
+        foreach (var prop in element.EnumerateObject())
+        {
+            if (prop.Value.ValueKind is JsonValueKind.Object or JsonValueKind.Array)
+            {
+                var found = ExtractCreateReplyParams(prop.Value, depth + 1);
+                if (!string.IsNullOrEmpty(found))
+                    return found;
+            }
+        }
+
+        return null;
     }
 
     private static (string? UpdateAction, string? DeleteAction) ExtractManagementActions(JsonElement menuRoot)

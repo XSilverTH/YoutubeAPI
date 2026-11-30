@@ -128,6 +128,24 @@ public sealed class YouTubeCommentsClient
     }
 
     /// <summary>
+    ///     Posts a reply to an existing comment using its InnerTube <c>createReplyParams</c> token.
+    /// </summary>
+    /// <param name="replyAction">The InnerTube <c>createCommentReplyEndpoint.createReplyParams</c> token.</param>
+    /// <param name="text">The reply text to post.</param>
+    /// <param name="cancellationToken">A token to cancel the asynchronous operation.</param>
+    /// <returns>A task yielding the created <see cref="Comment" />.</returns>
+    /// <exception cref="NotSupportedException">Thrown when no underlying handler is configured.</exception>
+    public Task<Comment> CreateReplyAsync(
+        string replyAction,
+        string text,
+        CancellationToken cancellationToken = default)
+    {
+        return _handler == null
+            ? throw new NotSupportedException("Comments handler is not configured.")
+            : _handler.CreateReplyAsync(replyAction, text, cancellationToken);
+    }
+
+    /// <summary>
     ///     Updates the text of an existing comment using its InnerTube <c>updateCommentParams</c> token.
     /// </summary>
     /// <param name="updateAction">The InnerTube <c>updateCommentEndpoint.updateCommentParams</c> token.</param>

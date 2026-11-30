@@ -170,6 +170,66 @@ public class ParserTests
         Assert.Equal("Hola mundo", translated);
     }
 
+    [Fact]
+    public void ExtractCreateReplyParamsFindsNestedReplyToken()
+    {
+        using var doc = JsonDocument.Parse("""
+            {
+              "replyCommand": {
+                "innertubeCommand": {
+                  "createCommentReplyDialogEndpoint": {
+                    "dialog": {
+                      "commentReplyDialogRenderer": {
+                        "replyButton": {
+                          "buttonRenderer": {
+                            "serviceEndpoint": {
+                              "createCommentReplyEndpoint": {
+                                "createReplyParams": "reply-token-123"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+            """);
+
+        var token = CommentsHandler.ExtractCreateReplyParams(doc.RootElement);
+        Assert.Equal("reply-token-123", token);
+    }
+
+    [Fact]
+    public void ParseCreatedCommentExtractsReplyFromCreateCommentReplyAction()
+    {
+        using var doc = JsonDocument.Parse("""
+            {
+              "actionResult": { "status": "STATUS_SUCCEEDED" },
+              "actions": [
+                {
+                  "createCommentReplyAction": {
+                    "contents": {
+                      "commentRenderer": {
+                        "commentId": "UgwReply123",
+                        "authorText": { "simpleText": "TestUser" },
+                        "contentText": { "runs": [{ "text": "Nice reply!" }] },
+                        "publishedTimeText": { "runs": [{ "text": "0 seconds ago" }] }
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+            """);
+
+        var comment = CommentsHandler.ParseCreatedComment(doc.RootElement, "Nice reply!");
+        Assert.Equal("UgwReply123", comment.Id.Value);
+        Assert.Equal("TestUser", comment.Author.Name);
+        Assert.Equal("Nice reply!", comment.Text);
+    }
+
 
     [Fact]
     public void ParseSearchResponseExtractsSiblingContinuationOnFirstPage()
