@@ -1,11 +1,12 @@
 using YoutubeAPI.Infrastructure;
+using YoutubeAPI.Models.Streams;
 using YoutubeAPI.Models.ValueTypes;
 using YoutubeAPI.Models.Videos;
 
 namespace YoutubeAPI.Clients;
 
 /// <summary>
-///     Provides access to YouTube video metadata, playback state, details, and transcript operations.
+///     Provides access to YouTube video metadata, streams, playback state, details, and transcript operations.
 /// </summary>
 public sealed class YouTubeVideosClient
 {
@@ -28,6 +29,20 @@ public sealed class YouTubeVideosClient
         return _handler == null
             ? throw new NotSupportedException("Videos handler is not configured.")
             : _handler.GetAsync(videoId, cancellationToken);
+    }
+
+    /// <summary>
+    ///     Resolves playable video, audio, muxed, live (HLS/DASH), and closed-caption streams for a YouTube video.
+    /// </summary>
+    /// <param name="videoId">The unique video identifier.</param>
+    /// <param name="cancellationToken">A token to cancel the asynchronous operation.</param>
+    /// <returns>A task representing the asynchronous operation that yields the resolved <see cref="StreamManifest" />.</returns>
+    /// <exception cref="NotSupportedException">Thrown when no underlying handler is configured.</exception>
+    public Task<StreamManifest> GetStreamManifestAsync(VideoId videoId, CancellationToken cancellationToken = default)
+    {
+        return _handler == null
+            ? throw new NotSupportedException("Videos handler is not configured.")
+            : _handler.GetStreamManifestAsync(videoId, cancellationToken);
     }
 
     /// <summary>

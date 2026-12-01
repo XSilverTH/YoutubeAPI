@@ -16,4 +16,10 @@ public interface IAudioStreamInfo : IStreamInfo
 
     /// <summary>Audio quality label (e.g. "AUDIO_QUALITY_MEDIUM").</summary>
     string? AudioQuality { get; }
+
+    /// <summary>Whether this is the default/original audio track.</summary>
+    bool IsDefault => true;
+
+    /// <summary>Audio track language or identifier if multi-language tracks are present.</summary>
+    string? AudioLanguage => null;
 }

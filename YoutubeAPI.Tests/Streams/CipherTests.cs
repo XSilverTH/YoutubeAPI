@@ -119,4 +119,73 @@ public class CipherTests
         Assert.Equal("deciphered_my_sig", sig);
         Assert.Equal("deciphered_my_n", n);
     }
+
+    [Fact]
+    public void JsCipherEvaluatorDecipherBatchHandlesVarBuilderCustomClassAndSpecialChars()
+    {
+        if (!JsCipherEvaluator.IsAvailable) return;
+        const string sampleJs = """
+            var _yt_player = {};
+            (function(g) {
+                var window = this;
+                var buildUrl = function(a, b, c) {
+                    a = new g.kP(a, !0);
+                    a.set("alr", "yes");
+                    return a;
+                };
+                g.kP = function(u, b) {
+                    this.params = {};
+                    this.set = function(k, v) { this.params[k] = v; };
+                    this.get = function(k) { return this.params[k]; };
+                    this.solve = function() {
+                        if (this.params["s"]) this.params["s"] = "ok_" + this.params["s"];
+                        if (this.params["n"]) this.params["n"] = "n_" + this.params["n"];
+                    };
+                };
+            })(this._yt_player);
+            """;
+
+        var results = JsCipherEvaluator.DecipherBatch(
+            sampleJs,
+            [("sig\"1\\a", "n_tok1"), ("sig2", "n_tok1")]);
+
+        Assert.Equal(2, results.Count);
+        Assert.Equal("ok_sig\"1\\a", results[0].DecipheredSig);
+        Assert.Equal("n_n_tok1", results[0].DecipheredN);
+        Assert.Equal("ok_sig2", results[1].DecipheredSig);
+        Assert.Equal("n_n_tok1", results[1].DecipheredN);
+    }
+
+    [Fact]
+    public void JsCipherEvaluatorHandlesDefaultParamConstructorSolvedUrlBuilder()
+    {
+        if (!JsCipherEvaluator.IsAvailable) return;
+        const string sampleJs = """
+            var _yt_player = {};
+            (function(g) {
+                var window = this;
+                g.LF = function(u, b) {
+                    const parsed = new URL(u);
+                    this.params = {};
+                    for (const [k, v] of parsed.searchParams.entries()) {
+                        this.params[k] = v;
+                    }
+                    if (this.params["n"]) {
+                        this.params["n"] = "solvedN_" + this.params["n"];
+                    }
+                    this.set = function(k, v) { this.params[k] = v; };
+                    this.get = function(k) { return this.params[k]; };
+                };
+                ZH=function(a,b="",c=""){a=new g.LF(a,!0);a.set("alr","yes");c&&(a.set(b,encodeURIComponent("solvedS_" + c)));return a};
+            })(this._yt_player);
+            """;
+
+        var results = JsCipherEvaluator.DecipherBatch(
+            sampleJs,
+            [("A+B/C==", "nTok123")]);
+
+        Assert.Single(results);
+        Assert.Equal("solvedS_A+B/C==", results[0].DecipheredSig);
+        Assert.Equal("solvedN_nTok123", results[0].DecipheredN);
+    }
 }

@@ -8,6 +8,7 @@ using YoutubeAPI.Exceptions;
 using YoutubeAPI.Models.Channels;
 using YoutubeAPI.Models.Common;
 using YoutubeAPI.Models.Enums;
+using YoutubeAPI.Models.Streams;
 using YoutubeAPI.Models.ValueTypes;
 using YoutubeAPI.Models.Videos;
 
@@ -133,6 +134,29 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
         {
             throw new YouTubeRequestException(
                 $"Failed to load video '{videoId}': {InnerTubeSession.Sanitize(ex.Message)}", "video.get", null, ex);
+        }
+    }
+
+    public async Task<StreamManifest> GetStreamManifestAsync(VideoId videoId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await StreamManifestExtractor.ExtractAsync(session, videoId, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (YouTubeException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            throw new YouTubeRequestException(
+                $"Failed to resolve streams for video '{videoId}': {InnerTubeSession.Sanitize(ex.Message)}",
+                "video.streams", null, ex);
         }
     }
 

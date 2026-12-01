@@ -8,7 +8,7 @@ namespace YoutubeAPI.Infrastructure.Cipher;
 
 internal sealed partial class PlayerSource(string content)
 {
-    [GeneratedRegex(@"(?:signatureTimestamp|sts)\s*[:=]\s*(\d{5})")]
+    [GeneratedRegex(@"(?:signatureTimestamp|sts)\s*[:=]\s*(\d{4,6})")]
     private static partial Regex SignatureTimestampRegex();
 
     [GeneratedRegex(@"(?:var\s+)?[$_\w]+\s*=\s*function\([$_\w]+\)\s*\{\s*([$_\w]+)\s*=\s*\1\.split\(['""]{2}\);.*?return\s+\1\.join\(['""]{2}\);?\s*\}", RegexOptions.Singleline)]
@@ -32,7 +32,7 @@ internal sealed partial class PlayerSource(string content)
     [GeneratedRegex(@"[$_\w]+\.([$_\w]+)\([$_\w]+\)")]
     private static partial Regex StatementNoIndexRegex();
 
-    [GeneratedRegex(@"var\s+([$_\w]+)\s*=\s*\{.*?\};", RegexOptions.Singleline)]
+    [GeneratedRegex(@"var\s+([$_\w]+)\s*=\s*\{(?:[^{}]|\{[^}]*\})*\}", RegexOptions.Singleline)]
     private static partial Regex CipherDefinitionRegex();
 
     public string Content => content;

@@ -66,4 +66,51 @@ public class StreamManifestTests
         Assert.Equal("en", manifest.ClosedCaptions[0].LanguageCode);
         Assert.Contains("fmt=vtt", manifest.ClosedCaptions[0].Url);
     }
+
+    [Fact]
+    public void GetBestAudioStreamPrioritizesDefaultTrackOverDubbedTrack()
+    {
+        var dubbedOpus = new AudioStreamInfo(
+            251, "https://googlevideo.com/dubbed", "webm", "audio/webm", 256000, 3000000, "opus",
+            "opus", 48000, 2, "AUDIO_QUALITY_MEDIUM", IsDefault: false, AudioLanguage: "es");
+
+        var originalOpus = new AudioStreamInfo(
+            251, "https://googlevideo.com/original", "webm", "audio/webm", 128000, 2000000, "opus",
+            "opus", 48000, 2, "AUDIO_QUALITY_MEDIUM", IsDefault: true, AudioLanguage: "en");
+
+        var manifest = new StreamManifest([], [], [dubbedOpus, originalOpus], []);
+
+        var best = manifest.GetBestAudioStream();
+        Assert.NotNull(best);
+        Assert.True(best.IsDefault);
+        Assert.Equal("en", best.AudioLanguage);
+        Assert.Equal("https://googlevideo.com/original", best.Url);
+    }
+
+    [Fact]
+    public void StreamManifestExposesLiveHlsDashAndExpiryMetadata()
+    {
+        var expiresAt = new DateTimeOffset(2026, 12, 1, 18, 0, 0, TimeSpan.Zero);
+        var availableAt = new DateTimeOffset(2026, 12, 1, 17, 0, 5, TimeSpan.Zero);
+        var manifest = new StreamManifest(
+            [],
+            [],
+            [],
+            [],
+            duration: null,
+            expiresAt: expiresAt,
+            userAgent: "TestAgent/1.0",
+            hlsManifestUrl: "https://manifest.googlevideo.com/api/manifest/hls_variant/expire/1796148000/index.m3u8",
+            dashManifestUrl: "https://manifest.googlevideo.com/api/manifest/dash/expire/1796148000/manifest.mpd",
+            isLive: true,
+            availableAt: availableAt);
+
+        Assert.True(manifest.IsLive);
+        Assert.Null(manifest.Duration);
+        Assert.Equal(expiresAt, manifest.ExpiresAt);
+        Assert.Equal(availableAt, manifest.AvailableAt);
+        Assert.Equal("TestAgent/1.0", manifest.UserAgent);
+        Assert.Contains("hls_variant", manifest.HlsManifestUrl);
+        Assert.Contains("dash", manifest.DashManifestUrl);
+    }
 }

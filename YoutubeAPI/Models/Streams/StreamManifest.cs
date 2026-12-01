@@ -12,7 +12,11 @@ public sealed class StreamManifest
         IReadOnlyList<ClosedCaptionTrack> closedCaptions,
         TimeSpan? duration = null,
         DateTimeOffset? expiresAt = null,
-        string? userAgent = null)
+        string? userAgent = null,
+        string? hlsManifestUrl = null,
+        string? dashManifestUrl = null,
+        bool isLive = false,
+        DateTimeOffset? availableAt = null)
     {
         MuxedStreams = muxedStreams ?? [];
         VideoOnlyStreams = videoOnlyStreams ?? [];
@@ -21,10 +25,26 @@ public sealed class StreamManifest
         Duration = duration;
         ExpiresAt = expiresAt;
         UserAgent = userAgent;
+        HlsManifestUrl = hlsManifestUrl;
+        DashManifestUrl = dashManifestUrl;
+        IsLive = isLive;
+        AvailableAt = availableAt;
     }
 
     /// <summary>The matching User-Agent string to be used when streaming media chunks.</summary>
     public string? UserAgent { get; }
+
+    /// <summary>HLS master playlist URL (commonly provided for live streams or Apple clients).</summary>
+    public string? HlsManifestUrl { get; }
+
+    /// <summary>MPEG-DASH manifest URL (commonly provided for live streams).</summary>
+    public string? DashManifestUrl { get; }
+
+    /// <summary>Whether the resolved media represents an active live broadcast.</summary>
+    public bool IsLive { get; }
+
+    /// <summary>Earliest timestamp when the stream URLs become available (e.g. after pre-roll ad delay), or <c>null</c> if immediately playable.</summary>
+    public DateTimeOffset? AvailableAt { get; }
     /// <summary>Muxed streams containing both video and audio.</summary>
     public IReadOnlyList<MuxedStreamInfo> MuxedStreams { get; }
 
@@ -56,14 +76,15 @@ public sealed class StreamManifest
     }
 
     /// <summary>
-    ///     Gets the highest-quality audio stream (prioritizing Opus 251, then highest bitrate).
+    ///     Gets the highest-quality audio stream (prioritizing default/original track, Opus 251, then highest bitrate).
     /// </summary>
     public AudioStreamInfo? GetBestAudioStream()
     {
         if (AudioOnlyStreams.Count == 0) return null;
 
         return AudioOnlyStreams
-            .OrderByDescending(a => a.Itag == 251)
+            .OrderByDescending(a => a.IsDefault)
+            .ThenByDescending(a => a.Itag == 251)
             .ThenByDescending(a => a.AudioCodec?.Contains("opus", StringComparison.OrdinalIgnoreCase) == true)
             .ThenByDescending(a => a.Bitrate)
             .FirstOrDefault();

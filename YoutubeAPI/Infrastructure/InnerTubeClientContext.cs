@@ -9,13 +9,17 @@ internal sealed record InnerTubeClientContext(
     string? DeviceModel = null,
     string? OsName = null,
     string? OsVersion = null,
-    int? AndroidSdkVersion = null)
+    int? AndroidSdkVersion = null,
+    bool UsesWebPlayerJs = false,
+    bool SupportsWebAuth = false)
 {
     public static readonly InnerTubeClientContext Web = new(
         "WEB",
         "2.20260828.01.00",
         "1",
-        InnerTubeSession.DefaultUserAgent);
+        InnerTubeSession.DefaultUserAgent,
+        UsesWebPlayerJs: true,
+        SupportsWebAuth: true);
 
     public static readonly InnerTubeClientContext VisionOs = new(
         "VISIONOS",
@@ -46,5 +50,7 @@ internal sealed record InnerTubeClientContext(
         DeviceMake: "Samsung",
         DeviceModel: "UKS9800",
         OsName: "Tizen",
-        OsVersion: "2.4.0");
+        OsVersion: "2.4.0",
+        UsesWebPlayerJs: true,
+        SupportsWebAuth: true);
 }

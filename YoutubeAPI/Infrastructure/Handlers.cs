@@ -6,6 +6,7 @@ using YoutubeAPI.Models.Enums;
 using YoutubeAPI.Models.Feeds;
 using YoutubeAPI.Models.Playlists;
 using YoutubeAPI.Models.Search;
+using YoutubeAPI.Models.Streams;
 using YoutubeAPI.Models.ValueTypes;
 using YoutubeAPI.Models.Videos;
 
@@ -14,6 +15,7 @@ namespace YoutubeAPI.Infrastructure;
 internal interface IYouTubeVideosHandler
 {
     Task<Video> GetAsync(VideoId videoId, CancellationToken cancellationToken);
+    Task<StreamManifest> GetStreamManifestAsync(VideoId videoId, CancellationToken cancellationToken);
     Task<VideoPlaybackProgress?> GetPlaybackProgressAsync(VideoId videoId, CancellationToken cancellationToken);
     Task<IReadOnlyList<TranscriptTrack>> GetTranscriptTracksAsync(VideoId videoId, CancellationToken cancellationToken);
 

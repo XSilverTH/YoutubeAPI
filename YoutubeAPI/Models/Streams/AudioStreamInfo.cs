@@ -14,4 +14,6 @@ public sealed record AudioStreamInfo(
     string? AudioCodec,
     int? AudioSampleRate,
     int? AudioChannels,
-    string? AudioQuality) : IAudioStreamInfo;
+    string? AudioQuality,
+    bool IsDefault = true,
+    string? AudioLanguage = null) : IAudioStreamInfo;

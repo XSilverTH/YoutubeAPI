@@ -1,5 +1,7 @@
+using System.Buffers;
 using System.Diagnostics;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace YoutubeAPI.Infrastructure.Cipher;
@@ -11,9 +13,10 @@ namespace YoutubeAPI.Infrastructure.Cipher;
 /// </summary>
 internal static partial class JsCipherEvaluator
 {
+    private const string ResultMarker = "__YT_RESULT__=";
     private static readonly string? CachedEnginePath = FindJsEngine();
 
-    [GeneratedRegex(@"(?:var\s+)?([$_\w]+)\s*=\s*function\([$_\w]+(?:,\s*[$_\w]+)*\)\s*\{\s*[^}]*?new\s+g\.ch[^}]*?\.set\([""']alr[""'],\s*[""']yes[""']\);", RegexOptions.Singleline)]
+    [GeneratedRegex(@"(var\s+)?([$_\w]+)(\s*=\s*function\([^)]*\)\s*\{\s*(?:[^{}]|\{[^}]*\})*?new\s+([$_\w]+)\.[$_\w]+(?:[^{}]|\{[^}]*\})*?\.set\([""']alr[""'],\s*[""']yes[""']\);?)", RegexOptions.Singleline)]
     private static partial Regex UrlBuilderRegex();
 
     public static bool IsAvailable => CachedEnginePath != null;
@@ -51,25 +54,42 @@ internal static partial class JsCipherEvaluator
 
     public static (string? DecipheredSig, string? DecipheredN) Decipher(string baseJs, string? rawSig, string? rawN)
     {
+        var batch = DecipherBatch(baseJs, [(rawSig, rawN)]);
+        return batch.Count > 0 ? batch[0] : (null, null);
+    }
+
+    public static IReadOnlyList<(string? DecipheredSig, string? DecipheredN)> DecipherBatch(
+        string baseJs,
+        IReadOnlyList<(string? RawSig, string? RawN)> items)
+    {
+        if (items.Count == 0)
+            return [];
+
+        var emptyResults = new (string? DecipheredSig, string? DecipheredN)[items.Count];
         if (CachedEnginePath == null || string.IsNullOrWhiteSpace(baseJs))
-            return (null, null);
+            return emptyResults;
 
         var match = UrlBuilderRegex().Match(baseJs);
         if (!match.Success)
-            return (null, null);
+            return emptyResults;
 
-        var urlBuilder = match.Groups[1].Value;
-        var replacement = $"g._om={match.Value}";
+        var hasVar = match.Groups[1].Success;
+        var funcName = match.Groups[2].Value;
+        var restOfMatch = match.Groups[3].Value;
+        var objName = match.Groups[4].Value;
+        var prefix = hasVar ? $"var {funcName};" : string.Empty;
         var patchedJs = string.Concat(
             baseJs.AsSpan(0, match.Index),
-            replacement,
+            $"{prefix}globalThis.__yt_om={objName}._om={funcName}{restOfMatch}",
             baseJs.AsSpan(match.Index + match.Value.Length));
 
-        var sigArg = rawSig ?? string.Empty;
-        var nArg = rawN ?? string.Empty;
+        var itemsJson = SerializeItemsJson(items);
 
         var script = $$"""
             globalThis.window = globalThis;
+            globalThis._yt_player = globalThis._yt_player || {};
+            var _yt_player = globalThis._yt_player;
+            this._yt_player = _yt_player;
             globalThis.document = {
                 querySelector: () => null,
                 querySelectorAll: () => [],
@@ -85,24 +105,93 @@ internal static partial class JsCipherEvaluator
 
             {{patchedJs}}
 
-            try {
-                const url = _yt_player._om("https://youtube.com/watch?v=test", "s", encodeURIComponent("{{sigArg}}"));
-                if ("{{sigArg}}") url.set("s", "{{sigArg}}");
-                if ("{{nArg}}") url.set("n", "{{nArg}}");
-                const proto = Object.getPrototypeOf(url) || {};
-                const keys = new Set([...Object.keys(url), ...Object.getOwnPropertyNames(url), ...Object.keys(proto), ...Object.getOwnPropertyNames(proto)]);
-                for (const key of keys) {
-                    if (!["constructor", "set", "get", "clone", "params"].includes(key) && typeof url[key] === "function") {
-                        url[key]();
-                        break;
+            const __items = {{itemsJson}};
+            const __sigCache = new Map();
+            const __nCache = new Map();
+            const __out = [];
+            const __om = globalThis.__yt_om || (_yt_player && _yt_player._om);
+
+            function __solvePair(rawSig, rawN) {
+                let solvedSig = null;
+                let solvedN = null;
+                const sigCached = !rawSig || __sigCache.has(rawSig);
+                const nCached = !rawN || __nCache.has(rawN);
+                if (sigCached && nCached) {
+                    return {
+                        s: rawSig ? __sigCache.get(rawSig) : null,
+                        n: rawN ? __nCache.get(rawN) : null
+                    };
+                }
+
+                const sToSolve = sigCached ? "" : rawSig;
+                const nToSolve = nCached ? "" : rawN;
+                const baseUrl = nToSolve
+                    ? "https://youtube.com/videoplayback?n=" + encodeURIComponent(nToSolve)
+                    : "https://youtube.com/watch?v=test";
+                const url = __om(baseUrl, "s", sToSolve);
+                if (sToSolve && !url.get("s")) url.set("s", sToSolve);
+                if (nToSolve && !url.get("n")) url.set("n", nToSolve);
+
+                const sigSolvedInConstructor = !sToSolve || (url.get("s") && url.get("s") !== sToSolve);
+                const nSolvedInConstructor = !nToSolve || (url.get("n") && url.get("n") !== nToSolve);
+
+                if (!sigSolvedInConstructor || !nSolvedInConstructor) {
+                    const proto = Object.getPrototypeOf(url) || {};
+                    const keys = new Set([
+                        ...Object.keys(url),
+                        ...Object.getOwnPropertyNames(url),
+                        ...Object.keys(proto),
+                        ...Object.getOwnPropertyNames(proto)
+                    ]);
+                    for (const key of keys) {
+                        if (key === "constructor" || key === "set" || key === "get" ||
+                            key === "clone" || key === "params" || key === "toString" || key === "valueOf") {
+                            continue;
+                        }
+                        if (typeof url[key] !== "function") continue;
+                        try {
+                            url[key]();
+                            const sNow = url.get("s");
+                            const nNow = url.get("n");
+                            if ((sToSolve && sNow && sNow !== sToSolve) || (nToSolve && nNow && nNow !== nToSolve)) {
+                                break;
+                            }
+                        } catch {}
                     }
                 }
-                const s = url.get("s");
-                console.log("DECIPHERED_SIG=" + (s ? decodeURIComponent(s) : ""));
-                console.log("DECIPHERED_N=" + (url.get("n") || ""));
-            } catch (e) {
-                console.error("ERROR: " + e.message);
+
+                if (sToSolve) {
+                    const sVal = url.get("s");
+                    let decoded = null;
+                    if (sVal) {
+                        try { decoded = decodeURIComponent(sVal); } catch { decoded = String(sVal); }
+                    }
+                    __sigCache.set(sToSolve, decoded || null);
+                }
+                if (nToSolve) {
+                    const nVal = url.get("n");
+                    let decodedN = null;
+                    if (nVal) {
+                        try { decodedN = decodeURIComponent(nVal); } catch { decodedN = String(nVal); }
+                    }
+                    __nCache.set(nToSolve, decodedN || null);
+                }
+
+                solvedSig = rawSig ? (__sigCache.get(rawSig) ?? null) : null;
+                solvedN = rawN ? (__nCache.get(rawN) ?? null) : null;
+                return { s: solvedSig, n: solvedN };
             }
+
+            try {
+                if (typeof __om === "function") {
+                    for (const item of __items) {
+                        __out.push(__solvePair(item.s || "", item.n || ""));
+                    }
+                }
+            } catch (e) {
+                console.error("ERROR: " + (e && e.message ? e.message : e));
+            }
+            console.log("{{ResultMarker}}" + JSON.stringify(__out));
             """;
 
         var tempFile = Path.Combine(Path.GetTempPath(), $"yt-solve-{Guid.NewGuid():N}.js");
@@ -125,37 +214,67 @@ internal static partial class JsCipherEvaluator
             psi.ArgumentList.Add(tempFile);
 
             using var proc = Process.Start(psi);
-            if (proc == null) return (null, null);
+            if (proc == null) return emptyResults;
 
             var stdoutTask = proc.StandardOutput.ReadToEndAsync();
             var stderrTask = proc.StandardError.ReadToEndAsync();
 
-            if (!proc.WaitForExit(5000) || proc.ExitCode != 0)
+            if (!proc.WaitForExit(10000) || proc.ExitCode != 0)
             {
                 try { proc.Kill(); } catch { }
-                return (null, null);
+                return emptyResults;
             }
+
             var stdout = stdoutTask.GetAwaiter().GetResult();
-            string? solvedSig = null;
-            string? solvedN = null;
+            _ = stderrTask.GetAwaiter().GetResult();
+
             foreach (var line in stdout.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
             {
-                if (line.StartsWith("DECIPHERED_SIG=", StringComparison.Ordinal))
+                if (!line.StartsWith(ResultMarker, StringComparison.Ordinal))
+                    continue;
+
+                var jsonPayload = line[ResultMarker.Length..];
+                using var doc = JsonDocument.Parse(jsonPayload);
+                if (doc.RootElement.ValueKind != JsonValueKind.Array)
+                    return emptyResults;
+
+                var results = new (string? DecipheredSig, string? DecipheredN)[items.Count];
+                var idx = 0;
+                foreach (var entry in doc.RootElement.EnumerateArray())
                 {
-                    var val = line.Substring(15).Trim();
-                    if (!string.IsNullOrEmpty(val)) solvedSig = val;
+                    if (idx >= results.Length)
+                        break;
+
+                    string? sig = null;
+                    string? n = null;
+                    if (entry.ValueKind == JsonValueKind.Object)
+                    {
+                        if (entry.TryGetProperty("s", out var sEl) && sEl.ValueKind == JsonValueKind.String)
+                        {
+                            var sVal = sEl.GetString();
+                            if (!string.IsNullOrEmpty(sVal))
+                                sig = sVal;
+                        }
+
+                        if (entry.TryGetProperty("n", out var nEl) && nEl.ValueKind == JsonValueKind.String)
+                        {
+                            var nVal = nEl.GetString();
+                            if (!string.IsNullOrEmpty(nVal))
+                                n = nVal;
+                        }
+                    }
+
+                    results[idx++] = (sig, n);
                 }
-                else if (line.StartsWith("DECIPHERED_N=", StringComparison.Ordinal))
-                {
-                    var val = line.Substring(13).Trim();
-                    if (!string.IsNullOrEmpty(val)) solvedN = val;
-                }
+
+                return results;
             }
-            return (solvedSig, solvedN);
+
+            return emptyResults;
         }
         catch
         {
-            return (null, null);
+            return emptyResults;
         }
         finally
         {
@@ -168,5 +287,25 @@ internal static partial class JsCipherEvaluator
                 // Ignored
             }
         }
+    }
+
+    private static string SerializeItemsJson(IReadOnlyList<(string? RawSig, string? RawN)> items)
+    {
+        var buffer = new ArrayBufferWriter<byte>(Math.Max(64, items.Count * 48));
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartArray();
+            foreach (var (rawSig, rawN) in items)
+            {
+                writer.WriteStartObject();
+                writer.WriteString("s", rawSig ?? string.Empty);
+                writer.WriteString("n", rawN ?? string.Empty);
+                writer.WriteEndObject();
+            }
+            writer.WriteEndArray();
+            writer.Flush();
+        }
+
+        return Encoding.UTF8.GetString(buffer.WrittenSpan);
     }
 }

@@ -19,4 +19,6 @@ public sealed record MuxedStreamInfo(
     string? AudioCodec,
     int? AudioSampleRate,
     int? AudioChannels,
-    string? AudioQuality) : IVideoStreamInfo, IAudioStreamInfo;
+    string? AudioQuality,
+    bool IsDefault = true,
+    string? AudioLanguage = null) : IVideoStreamInfo, IAudioStreamInfo;

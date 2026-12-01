@@ -13,6 +13,7 @@ using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using System.Text.Unicode;
 using YoutubeAPI.Exceptions;
+using YoutubeAPI.Infrastructure.Cipher;
 using YoutubeAPI.Models.Account;
 using YoutubeAPI.Models.Channels;
 using YoutubeAPI.Models.ValueTypes;
@@ -40,6 +41,7 @@ internal sealed partial class InnerTubeSession : IDisposable
     private static readonly TimeSpan VideoEndpointCacheTtl = TimeSpan.FromSeconds(20);
     private static readonly TimeSpan ChannelIdCacheTtl = TimeSpan.FromMinutes(15);
     private static readonly TimeSpan ChannelMetadataCacheTtl = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan PlayerSourceCacheTtl = TimeSpan.FromMinutes(30);
 
     private static readonly JsonWriterOptions RelaxedJsonWriterOptions =
         new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
@@ -72,6 +74,10 @@ internal sealed partial class InnerTubeSession : IDisposable
         new(256, ChannelIdCacheTtl, StringComparer.OrdinalIgnoreCase);
     private readonly SingleflightTtlCache<string, Channel> _channelMetadataCache =
         new(32, ChannelMetadataCacheTtl, StringComparer.Ordinal);
+    private readonly SingleflightTtlCache<string, PlayerSourceData?> _playerSourceCache =
+        new(4, PlayerSourceCacheTtl, StringComparer.Ordinal);
+    private readonly SingleflightTtlCache<string, string> _nTokenCache =
+        new(256, PlayerSourceCacheTtl, StringComparer.Ordinal);
 
     private readonly Lock _profileSync = new();
     private Profile? _cachedProfile;
@@ -150,6 +156,15 @@ internal sealed partial class InnerTubeSession : IDisposable
 
     [GeneratedRegex(@"^[A-Za-z0-9._-]{1,64}$", RegexOptions.CultureInvariant)]
     private static partial Regex SafeClientVersionRegex();
+
+    [GeneratedRegex("\"jsUrl\"\\s*:\\s*\"([^\"]+)\"")]
+    private static partial Regex JsUrlRegex();
+
+    [GeneratedRegex(@"(/s/player/[^""'\s<>]+/base\.js)")]
+    private static partial Regex BaseJsPathRegex();
+
+    [GeneratedRegex(@"/s/player/([A-Za-z0-9_-]+)/")]
+    private static partial Regex PlayerVersionIdRegex();
 
     private Task<BootstrapInfo> GetBootstrapInfoAsync(CancellationToken cancellationToken = default)
     {
@@ -347,7 +362,10 @@ internal sealed partial class InnerTubeSession : IDisposable
                 ? visitorMatch.Groups[1].Value
                 : visitorMatch.Groups[2].Value;
 
-        return (new BootstrapInfo(apiKey, clientVersion, visitorData), true);
+        var jsUrlMatch = JsUrlRegex().Match(html);
+        var playerJsUrl = jsUrlMatch.Success ? jsUrlMatch.Groups[1].Value : null;
+
+        return (new BootstrapInfo(apiKey, clientVersion, visitorData, playerJsUrl), true);
     }
 
     public void EnsureAuthenticated()
@@ -509,9 +527,20 @@ internal sealed partial class InnerTubeSession : IDisposable
         Action<string>? captureResponseDiagnostics = null,
         CancellationToken cancellationToken = default)
     {
+        return PostInnerTubeAsync(endpoint, writePayload, null, captureResponseDiagnostics, cancellationToken);
+    }
+
+    public Task<JsonDocument> PostInnerTubeAsync(
+        string endpoint,
+        Action<Utf8JsonWriter> writePayload,
+        InnerTubeClientContext? clientContext,
+        Action<string>? captureResponseDiagnostics = null,
+        CancellationToken cancellationToken = default)
+    {
         return SendInnerTubePostAsync(
             endpoint,
             writePayload,
+            clientContext,
             captureResponseDiagnostics,
             async (response, ct) =>
             {
@@ -544,6 +573,137 @@ internal sealed partial class InnerTubeSession : IDisposable
             cancellationToken);
     }
 
+    public Task<JsonDocument> PostPlayerAsync(
+        VideoId videoId,
+        InnerTubeClientContext clientContext,
+        string? signatureTimestamp,
+        CancellationToken cancellationToken)
+    {
+        return PostInnerTubeAsync(
+            "player",
+            writer =>
+            {
+                writer.WriteString("videoId", videoId.Value);
+                writer.WriteBoolean("contentCheckOk", true);
+                writer.WriteBoolean("racyCheckOk", true);
+                if (int.TryParse(signatureTimestamp, NumberStyles.Integer, CultureInfo.InvariantCulture, out var sts))
+                {
+                    writer.WriteStartObject("playbackContext");
+                    writer.WriteStartObject("contentPlaybackContext");
+                    writer.WriteString("html5Preference", "HTML5_PREF_WANTS");
+                    writer.WriteNumber("signatureTimestamp", sts);
+                    writer.WriteEndObject();
+                    writer.WriteEndObject();
+                }
+            },
+            clientContext,
+            null,
+            cancellationToken);
+    }
+
+    public Task<PlayerSourceData?> GetPlayerSourceDataAsync(VideoId? hintVideoId, CancellationToken cancellationToken)
+    {
+        return _playerSourceCache.GetOrAddAsync(
+            "current",
+            Options.TimeProvider,
+            async () =>
+            {
+                var data = await FetchPlayerSourceDataCoreAsync(hintVideoId, CancellationToken.None)
+                    .ConfigureAwait(false);
+                return (data, data != null);
+            },
+            cancellationToken);
+    }
+
+    public bool TryGetCachedNToken(string playerUrl, string rawN, [MaybeNullWhen(false)] out string solvedN)
+    {
+        return _nTokenCache.TryGet($"{playerUrl}|{rawN}", Options.TimeProvider, out solvedN);
+    }
+
+    public void CacheNToken(string playerUrl, string rawN, string solvedN)
+    {
+        _nTokenCache.Set($"{playerUrl}|{rawN}", solvedN, Options.TimeProvider);
+    }
+
+    private async Task<PlayerSourceData?> FetchPlayerSourceDataCoreAsync(
+        VideoId? hintVideoId,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var bootstrap = await GetBootstrapInfoAsync(cancellationToken).ConfigureAwait(false);
+            var jsUrl = bootstrap.PlayerJsUrl;
+
+            if (string.IsNullOrWhiteSpace(jsUrl) && hintVideoId.HasValue)
+                jsUrl = await TryExtractJsUrlFromPageAsync(
+                    $"{BaseYouTubeUrl}/watch?v={hintVideoId.Value}&bpctr=9999999999&hl={Uri.EscapeDataString(Options.Language)}",
+                    cancellationToken).ConfigureAwait(false);
+
+            if (string.IsNullOrWhiteSpace(jsUrl))
+                jsUrl = await TryExtractJsUrlFromPageAsync($"{BaseYouTubeUrl}/iframe_api", cancellationToken)
+                    .ConfigureAwait(false);
+
+            if (string.IsNullOrWhiteSpace(jsUrl))
+                return null;
+
+            if (!Uri.TryCreate(BaseYouTubeUri, jsUrl, out var fullUri) ||
+                !fullUri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+                return null;
+
+            using var request = new HttpRequestMessage(HttpMethod.Get, fullUri);
+            request.Headers.TryAddWithoutValidation("User-Agent", DefaultUserAgent);
+
+            using var response = await HttpClient
+                .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+                .ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+                return null;
+
+            var jsContent = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(jsContent))
+                return null;
+
+            var parsed = PlayerSource.Parse(jsContent);
+            return new PlayerSourceData(fullUri.ToString(), jsContent, parsed.CipherManifest);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private async Task<string?> TryExtractJsUrlFromPageAsync(string url, CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        request.Headers.TryAddWithoutValidation("User-Agent", DefaultUserAgent);
+        request.Headers.TryAddWithoutValidation("Cookie", BuildCookieHeader(request.RequestUri!));
+
+        using var response = await HttpClient
+            .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+            .ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode)
+            return null;
+
+        var content = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+        var jsMatch = JsUrlRegex().Match(content);
+        if (jsMatch.Success)
+            return jsMatch.Groups[1].Value.Replace("\\/", "/", StringComparison.Ordinal);
+
+        var baseMatch = BaseJsPathRegex().Match(content);
+        if (baseMatch.Success)
+            return baseMatch.Groups[1].Value.Replace("\\/", "/", StringComparison.Ordinal);
+
+        var versionMatch = PlayerVersionIdRegex().Match(content);
+        if (versionMatch.Success)
+            return $"/s/player/{versionMatch.Groups[1].Value}/player_ias.vflset/en_US/base.js";
+
+        return null;
+    }
+
     private Task<byte[]> PostInnerTubeRawBytesAsync(
         string endpoint,
         Action<Utf8JsonWriter> writePayload,
@@ -552,6 +712,7 @@ internal sealed partial class InnerTubeSession : IDisposable
         return SendInnerTubePostAsync(
             endpoint,
             writePayload,
+            null,
             null,
             async (response, ct) =>
             {
@@ -590,6 +751,7 @@ internal sealed partial class InnerTubeSession : IDisposable
     private async Task<TResult> SendInnerTubePostAsync<TResult>(
         string endpoint,
         Action<Utf8JsonWriter> writePayload,
+        InnerTubeClientContext? clientContext,
         Action<string>? captureResponseDiagnostics,
         Func<HttpResponseMessage, CancellationToken, Task<TResult>> handleResponse,
         CancellationToken cancellationToken)
@@ -605,7 +767,7 @@ internal sealed partial class InnerTubeSession : IDisposable
             {
                 writer.WriteStartObject();
                 writer.WritePropertyName("context");
-                WriteContextObject(writer, bootstrap);
+                WriteContextObject(writer, bootstrap, clientContext);
                 writePayload(writer);
                 writer.WriteEndObject();
                 writer.Flush();
@@ -617,7 +779,7 @@ internal sealed partial class InnerTubeSession : IDisposable
             };
             request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json") { CharSet = "utf-8" };
 
-            ApplyHeaders(request, bootstrap);
+            ApplyHeaders(request, bootstrap, clientContext);
             var requestDiagnostics = captureResponseDiagnostics == null
                 ? null
                 : CaptureOutgoingDiagnostics(request, bootstrap);
@@ -732,18 +894,25 @@ internal sealed partial class InnerTubeSession : IDisposable
 
     [SuppressMessage("Security", "CA5350:Do Not Use Weak Cryptographic Algorithms",
         Justification = "Required by YouTube SAPISIDHASH protocol")]
-    private void ApplyHeaders(HttpRequestMessage request, BootstrapInfo bootstrap)
+    private void ApplyHeaders(HttpRequestMessage request, BootstrapInfo bootstrap, InnerTubeClientContext? clientContext = null)
     {
-        request.Headers.TryAddWithoutValidation("User-Agent", DefaultUserAgent);
+        var ctx = clientContext ?? InnerTubeClientContext.Web;
+        var clientVersion = ctx.ClientName == "WEB" ? bootstrap.ClientVersion : ctx.ClientVersion;
+
+        request.Headers.TryAddWithoutValidation("User-Agent", ctx.UserAgent);
         request.Headers.TryAddWithoutValidation("Accept", "*/*");
         request.Headers.TryAddWithoutValidation("Accept-Language", _acceptLanguageHeader);
-        request.Headers.TryAddWithoutValidation("Origin", BaseYouTubeUrl);
-        request.Headers.TryAddWithoutValidation("Referer", $"{BaseYouTubeUrl}/");
-        request.Headers.TryAddWithoutValidation("X-YouTube-Client-Name", "1");
-        request.Headers.TryAddWithoutValidation("X-YouTube-Client-Version", bootstrap.ClientVersion);
+        request.Headers.TryAddWithoutValidation("X-YouTube-Client-Name", ctx.ClientNameHeader);
+        request.Headers.TryAddWithoutValidation("X-YouTube-Client-Version", clientVersion);
 
         if (!string.IsNullOrEmpty(bootstrap.VisitorData))
             request.Headers.TryAddWithoutValidation("X-Goog-Visitor-Id", bootstrap.VisitorData);
+
+        if (!ctx.SupportsWebAuth)
+            return;
+
+        request.Headers.TryAddWithoutValidation("Origin", BaseYouTubeUrl);
+        request.Headers.TryAddWithoutValidation("Referer", $"{BaseYouTubeUrl}/");
 
         if (_authUserHeader != null)
             request.Headers.TryAddWithoutValidation("X-Goog-AuthUser", _authUserHeader);
@@ -796,22 +965,36 @@ internal sealed partial class InnerTubeSession : IDisposable
         return $"SAPISIDHASH {unixSeconds}_{hashHex}";
     }
 
-    private void WriteContextObject(Utf8JsonWriter writer, BootstrapInfo bootstrap)
+    private void WriteContextObject(Utf8JsonWriter writer, BootstrapInfo bootstrap, InnerTubeClientContext? clientContext = null)
     {
+        var ctx = clientContext ?? InnerTubeClientContext.Web;
+        var clientVersion = ctx.ClientName == "WEB" ? bootstrap.ClientVersion : ctx.ClientVersion;
+
         writer.WriteStartObject(); // context
         writer.WriteStartObject("client"); // client
         writer.WriteString("hl", Options.Language);
         writer.WriteString("gl", Options.Region);
-        writer.WriteString("clientName", "WEB");
-        writer.WriteString("clientVersion", bootstrap.ClientVersion);
+        writer.WriteString("clientName", ctx.ClientName);
+        writer.WriteString("clientVersion", clientVersion);
 
         if (!string.IsNullOrEmpty(bootstrap.VisitorData)) writer.WriteString("visitorData", bootstrap.VisitorData);
 
-        if (!string.IsNullOrEmpty(Options.RolloutToken)) writer.WriteString("rolloutToken", Options.RolloutToken);
+        if (ctx.UsesWebPlayerJs && !string.IsNullOrEmpty(Options.RolloutToken))
+            writer.WriteString("rolloutToken", Options.RolloutToken);
+
+        if (!ctx.SupportsWebAuth || ctx != InnerTubeClientContext.Web)
+        {
+            writer.WriteString("userAgent", ctx.UserAgent);
+            if (!string.IsNullOrEmpty(ctx.DeviceMake)) writer.WriteString("deviceMake", ctx.DeviceMake);
+            if (!string.IsNullOrEmpty(ctx.DeviceModel)) writer.WriteString("deviceModel", ctx.DeviceModel);
+            if (!string.IsNullOrEmpty(ctx.OsName)) writer.WriteString("osName", ctx.OsName);
+            if (!string.IsNullOrEmpty(ctx.OsVersion)) writer.WriteString("osVersion", ctx.OsVersion);
+            if (ctx.AndroidSdkVersion.HasValue) writer.WriteNumber("androidSdkVersion", ctx.AndroidSdkVersion.Value);
+        }
 
         writer.WriteNumber("timeZoneUtcOffsetMinutes", 0);
 
-        if (!string.IsNullOrEmpty(Options.ProofOfOriginToken))
+        if (ctx.SupportsWebAuth && !string.IsNullOrEmpty(Options.ProofOfOriginToken))
         {
             writer.WriteStartObject("serviceIntegrityDimensions");
             writer.WriteString("poToken", Options.ProofOfOriginToken);
@@ -1214,7 +1397,9 @@ internal sealed partial class InnerTubeSession : IDisposable
     private sealed record AuthHeaderSnapshot(long UnixSeconds, string HeaderValue);
 }
 
-internal sealed record BootstrapInfo(string ApiKey, string ClientVersion, string? VisitorData);
+internal sealed record BootstrapInfo(string ApiKey, string ClientVersion, string? VisitorData, string? PlayerJsUrl = null);
+
+internal sealed record PlayerSourceData(string PlayerUrl, string JsContent, CipherManifest? CipherManifest);
 
 internal sealed record PersistedBootstrapEntry(
     string ApiKey,
