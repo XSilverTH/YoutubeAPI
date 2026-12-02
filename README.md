@@ -30,6 +30,34 @@ Console.WriteLine(video.Title);
 
 `YouTubeClient` exposes five operation clients: `Videos`, `Search`, `Channels`, `Playlists`, and `Account`. Video operations also expose comments as `Videos.Comments`.
 
+## `ytapi` command-line client
+
+The repository also includes `YoutubeAPI.Cli`, a NativeAOT command-line client. Publish a self-contained executable for your platform, then invoke it as `ytapi`:
+
+```sh
+dotnet publish YoutubeAPI.Cli/YoutubeAPI.Cli.csproj -c Release -r linux-x64
+./YoutubeAPI.Cli/bin/Release/net10.0/linux-x64/publish/ytapi video info dQw4w9WgXcQ --text
+```
+
+Replace `linux-x64` with the target runtime identifier for your platform. In a terminal, `auto` output is human-readable; when stdout is redirected it defaults to JSON. Use `--text` to force readable output, or `--json` / `--ndjson` for scripting. For example:
+
+```sh
+ytapi search "ambient music" --limit 20 --text
+ytapi search "ambient music" --limit 20 --json | jq '.items[] | .video.title // .channel.title // .playlist.title'
+ytapi search suggestions "ambient"
+ytapi account feed subscriptions --pages 2 --json
+```
+
+Global settings can be supplied as command-line flags, environment variables, or saved config; explicit flags take precedence, then environment, then config, then defaults. `--cookies`, `--hl`, `--gl`, `--format`, and `--pretty` override `YT_COOKIES`, `YT_HL`, `YT_GL`, and `YT_FORMAT`, respectively, and saved values (`--pretty` overrides saved `pretty`). `NO_COLOR` disables color. Manage saved settings with `ytapi config set cookies /private/path/cookies.txt`, `ytapi config show`, `ytapi config unset cookies`, and `ytapi config path`. The config file is `$XDG_CONFIG_HOME/ytapi/config.json` when `XDG_CONFIG_HOME` is set to an absolute path; otherwise it is `~/.config/ytapi/config.json` on Linux/macOS and `%APPDATA%\\ytapi\\config.json` on Windows.
+
+Cookies grant access to your account: keep the cookie file private and out of source control, and never share or log its contents. `ytapi config show` shows the configured path, not cookie contents.
+
+Paginated commands accept `--pages` (one page by default), `--all`, `--limit`, and `--continuation`. `--limit` is an item count and cannot be combined with `--pages` or `--all`. If that limit ends partway through a fetched page, output has no continuation: the CLI cannot resume safely within that page. Otherwise, a returned continuation resumes after the last complete page; pass it back only to the same command/route, for example `ytapi search --continuation "$TOKEN"`. Preserve the token exactly; do not construct or reuse it for another route.
+
+Destructive operations such as `account history clear`, `playlist delete`, and `video comments delete` require `--yes` when confirmation is unavailable or disabled (including redirected/non-interactive use). The client reports stream metadata and URLs but does not download or mux media.
+
+The CLI uses resource subcommands: comments are under `video comments`, ratings under `video rating` / `video rate`, suggestions under `search suggestions`, and feeds/history under `account feed` / `account history`. This reflects the command structure, rather than former top-level commands such as `comments`, `rating`, `suggestions`, and `feed`.
+
 ## IDs, URLs, and typed references
 
 String overloads accept YouTube IDs and supported YouTube URLs where an ID/reference is expected. For example, `Videos.GetAsync("https://youtu.be/dQw4w9WgXcQ")` accepts a video URL. Prefer value types when you already have an ID: `VideoId`, `ChannelId`, `PlaylistId`, `CommentId`, and other types in `YoutubeAPI.Models.ValueTypes` make identifiers explicit. For channels, use `ChannelReference` to represent an ID, handle, or URL; `Channels.GetAsync` also accepts a string channel reference. `VideoId.Parse("dQw4w9WgXcQ")` constructs a typed ID.
