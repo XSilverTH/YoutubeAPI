@@ -139,6 +139,8 @@ public sealed class CliCommandTests
         Assert.Equal(0, root.ExitCode);
         Assert.Contains("config", root.Stdout);
         Assert.Contains("video", root.Stdout);
+        Assert.Contains("channel", root.Stdout);
+        Assert.Contains("download", root.Stdout);
         var paginated = await cli.Run("search", "--help");
         Assert.Contains("--limit", paginated.Stdout);
         var notPaginated = await cli.Run("config", "show", "--help");

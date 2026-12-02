@@ -16,12 +16,14 @@ public static class ConfigCommands
         {
             var saved = CliConfig.Load();
             var options = defs.Parse(parse, saved);
+            var ffmpegPath = Environment.GetEnvironmentVariable("YTAPI_FFMPEG_PATH") ?? saved.FfmpegPath;
             var shown = new CliConfig
             {
                 Cookies = options.CookiesPath,
                 Hl = options.Language,
                 Gl = options.Region,
                 Format = defs.GetPreferredFormat(parse, saved),
+                FfmpegPath = NormalizeFfmpegPath(ffmpegPath),
                 Pretty = options.Pretty
             };
             OutputFormatter.ExecuteSingle(options, shown, CliJsonContext.Default.CliConfig,
@@ -32,6 +34,7 @@ public static class ConfigCommands
                     writer.WriteLine($"GL: {Ansi.SingleLine(shown.Gl ?? "US")}");
                     writer.WriteLine($"Format: {Ansi.SingleLine(shown.Format ?? "auto")}");
                     writer.WriteLine($"Pretty: {shown.Pretty}");
+                    writer.WriteLine($"FFmpeg path: {Ansi.SingleLine(shown.FfmpegPath ?? "(not set)")}");
                 });
             return 0;
         });
@@ -47,7 +50,7 @@ public static class ConfigCommands
         });
         command.Subcommands.Add(path);
 
-        var keyArg = new Argument<string>("key") { Description = "Configuration key: cookies, hl, gl, format, or pretty." };
+        var keyArg = new Argument<string>("key") { Description = "Configuration key: cookies, hl, gl, format, pretty, or ffmpeg-path." };
         var valueArg = new Argument<string>("value") { Description = "Value to save." };
         var set = new Command("set", "Set a configuration value.");
         set.Arguments.Add(keyArg); set.Arguments.Add(valueArg);
@@ -58,6 +61,8 @@ public static class ConfigCommands
             if (key.Length == 0) throw new ArgumentException("Configuration key is required.");
             if (key == "cookies" && !string.IsNullOrWhiteSpace(value))
                 value = Path.GetFullPath(value);
+            if (key == "ffmpeg-path" && !string.IsNullOrWhiteSpace(value))
+                value = NormalizeFfmpegPath(value);
             var updated = Update(CliConfig.Load(), key, value);
             var options = ResolveOptions(parse, defs, updated);
             updated.Save();
@@ -67,7 +72,7 @@ public static class ConfigCommands
         });
         command.Subcommands.Add(set);
 
-        var unsetKeyArg = new Argument<string>("key") { Description = "Configuration key: cookies, hl, gl, format, or pretty." };
+        var unsetKeyArg = new Argument<string>("key") { Description = "Configuration key: cookies, hl, gl, format, pretty, or ffmpeg-path." };
         var unset = new Command("unset", "Unset a configuration value.");
         unset.Arguments.Add(unsetKeyArg);
         unset.SetAction(parse =>
@@ -113,8 +118,18 @@ public static class ConfigCommands
         "gl" => config with { Gl = value },
         "format" => config with { Format = ValidateFormat(value) },
         "pretty" => config with { Pretty = value is null ? null : bool.TryParse(value, out var parsed) ? parsed : throw new ArgumentException("pretty must be true or false.") },
-        _ => throw new ArgumentException($"Unknown config key '{key}'. Valid keys: cookies, hl, gl, format, pretty.")
+        "ffmpeg-path" => config with { FfmpegPath = value },
+        _ => throw new ArgumentException($"Unknown config key '{key}'. Valid keys: cookies, hl, gl, format, pretty, ffmpeg-path.")
     };
+
+    private static string? NormalizeFfmpegPath(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return value;
+        return value.IndexOfAny([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar]) >= 0 ||
+               Path.IsPathFullyQualified(value)
+            ? Path.GetFullPath(value)
+            : value;
+    }
 
     private static string? ValidateFormat(string? value)
     {

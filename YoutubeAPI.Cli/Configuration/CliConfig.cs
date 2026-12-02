@@ -9,6 +9,7 @@ public sealed record CliConfig
     public string? Gl { get; init; }
     public string? Format { get; init; }
     public bool? Pretty { get; init; }
+    public string? FfmpegPath { get; init; }
 
     public static string GetPath()
     {

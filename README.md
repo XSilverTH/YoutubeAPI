@@ -1,6 +1,6 @@
 # YoutubeAPI
 
-A .NET 10 library for reading YouTube metadata and using supported account features. It is NativeAOT- and trimming-compatible and has no runtime package dependencies. It is not a downloader or muxer.
+A .NET 10 library for reading YouTube metadata, using supported account features, and downloading supported media. It is NativeAOT- and trimming-compatible. Media downloading and optional post-processing use the `YoutubeAPI.Downloads` API; ffmpeg is an optional external executable.
 
 ## Install
 
@@ -28,7 +28,7 @@ var video = await yt.Videos.GetAsync("https://www.youtube.com/watch?v=dQw4w9WgXc
 Console.WriteLine(video.Title);
 ```
 
-`YouTubeClient` exposes five operation clients: `Videos`, `Search`, `Channels`, `Playlists`, and `Account`. Video operations also expose comments as `Videos.Comments`.
+`YouTubeClient` exposes six operation clients: `Videos`, `Search`, `Channels`, `Playlists`, `Account`, and `Downloads` (`IDownloadsClient`). Video operations also expose comments as `Videos.Comments`.
 
 ## `ytapi` command-line client
 
@@ -54,7 +54,80 @@ Cookies grant access to your account: keep the cookie file private and out of so
 
 Paginated commands accept `--pages` (one page by default), `--all`, `--limit`, and `--continuation`. `--limit` is an item count and cannot be combined with `--pages` or `--all`. If that limit ends partway through a fetched page, output has no continuation: the CLI cannot resume safely within that page. Otherwise, a returned continuation resumes after the last complete page; pass it back only to the same command/route, for example `ytapi search --continuation "$TOKEN"`. Preserve the token exactly; do not construct or reuse it for another route.
 
-Destructive operations such as `account history clear`, `playlist delete`, and `video comments delete` require `--yes` when confirmation is unavailable or disabled (including redirected/non-interactive use). The client reports stream metadata and URLs but does not download or mux media.
+Destructive operations such as `account history clear`, `playlist delete`, and `video comments delete` require `--yes` when confirmation is unavailable or disabled (including redirected/non-interactive use).
+
+### Download media
+
+`ytapi download` downloads one or more videos. It accepts video IDs and supported YouTube URLs, as well as playlist targets. Downloads are ordinary file transfers of supported stream URLs—not live HLS/DASH recording or a full yt-dlp replacement.
+
+```sh
+ytapi download dQw4w9WgXcQ
+ytapi download 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' --quality 1080p -o '%(title)s.%(ext)s'
+ytapi download dQw4w9WgXcQ --audio-only
+ytapi download dQw4w9WgXcQ --audio-format mp3 --output-dir ./music
+ytapi download dQw4w9WgXcQ --sub-langs en,en-US --thumbnail --embed-subs --embed-thumbnail
+ytapi download 'https://www.youtube.com/playlist?list=PL4fGSI1pDJn5kI3yBM7Fp1VQ5b0QHDEjE' --concurrency 4
+ytapi download dQw4w9WgXcQ M7lc1UVf-VE --fail-fast --ndjson
+```
+
+Combined audio/video is the default. `--quality 1080p` caps video height; `--prefer-muxed` prefers a combined stream when available. The default permits muxed fallback if separate audio/video processing cannot be used; `--no-muxed-fallback` disables that fallback. `-x` and `--audio-only` select audio-only mode; `--audio-format mp3` requests conversion to that format and also selects audio-only mode, so it can be used alone or with `-x`. Without a requested audio format, audio-only downloads retain a suitable native audio format. Conversion, embedding subtitles, and embedding a thumbnail require ffmpeg; when unavailable, a request requiring processing fails rather than pretending to have completed it.
+
+`--subtitles` writes sidecars for all available subtitle languages; use `--sub-langs en,en-US` to write only selected languages. `--thumbnail` writes a thumbnail sidecar. `--embed-subs` embeds the selected subtitle tracks (all by default), and `--embed-thumbnail` embeds the thumbnail; neither embed option writes a sidecar by itself. Sidecar paths are included in results.
+
+`-o` / `--output` sets the output filename template; `--output-dir` selects its directory (including a caller-controlled directory in a template). The default template is `%(title)s [%(id)s].%(ext)s`. Supported substitutions are title, video ID, and extension; substituted metadata is sanitized. Existing-file handling defaults to rename to avoid clobbering; choose `--overwrite` to replace or `--skip-existing` to leave existing files untouched. These conflict options are mutually exclusive.
+
+`--concurrency` controls parallel jobs (default 2); `--fail-fast` stops starting further work after a failure. `--json` emits JSON and `--ndjson` emits newline-delimited structured progress/results; in auto mode, terminal output is human-readable and redirected output defaults to JSON. A job's progress includes state, bytes downloaded and total when known, transfer rate, ETA, and selected stream; batch output reports aggregate state and item outcomes. Cancellation is reported with exit code 130.
+
+ffmpeg is discovered from `--ffmpeg-path`, `YTAPI_FFMPEG_PATH`, saved configuration, the application base directory, or the executable search path. Set a persistent path with:
+
+```sh
+ytapi config set ffmpeg-path /path/to/ffmpeg
+```
+
+The playlist switches control target interpretation rather than stream selection: use `--playlist` to treat a playlist URL as a playlist or `--no-playlist` to treat ambiguous targets as videos. Without either switch, interactive use can prompt for an ambiguous target; non-interactive use selects a single video. An explicit standalone playlist URL is accepted as a playlist even without `--playlist` or `--no-playlist`. `--overwrite` and `--skip-existing` are mutually exclusive (the default conflict policy renames rather than overwriting). A format-specific audio request selects audio-only mode; combine it with neither or with `-x`, not with a video-quality request.
+
+## Library downloads
+
+The `YoutubeAPI.Downloads` library API supports the same pipeline independently of the CLI. A one-liner can download a video:
+
+The `YoutubeAPI.Downloads` library API supports the same pipeline independently of the CLI. A one-liner can download a video:
+
+```csharp
+using YoutubeAPI;
+using YoutubeAPI.Downloads;
+using YoutubeAPI.Models.ValueTypes;
+
+using var yt = new YouTubeClient();
+var result = await yt.Downloads.DownloadAsync(VideoId.Parse("dQw4w9WgXcQ"));
+Console.WriteLine(result.Path);
+```
+
+For explicit lifecycle control, create a job, subscribe to its structured progress, start it, and await completion:
+
+```csharp
+var job = yt.Downloads.CreateJob(VideoId.Parse("dQw4w9WgXcQ"));
+job.ProgressChanged += progress =>
+    Console.WriteLine($"{progress.State}: {progress.BytesDownloaded}/{progress.TotalBytes}");
+await job.StartAsync(cancellationToken);
+var result = await job.WaitAsync(cancellationToken);
+```
+
+Playlist and arbitrary video collections can be downloaded as batches:
+
+```csharp
+var playlist = yt.Downloads.CreatePlaylist(PlaylistId.Parse("PL4fGSI1pDJn5kI3yBM7Fp1VQ5b0QHDEjE"));
+await playlist.StartAsync(cancellationToken);
+await playlist.WaitAsync(cancellationToken);
+
+var batch = yt.Downloads.CreateBatch(
+    new[] { VideoId.Parse("dQw4w9WgXcQ"), VideoId.Parse("M7lc1UVf-VE") },
+    batchOptions: new DownloadBatchOptions { Concurrency = 3 });
+await batch.StartAsync(cancellationToken);
+await batch.WaitAsync(cancellationToken);
+```
+
+Jobs support pause, resume, and cancel. Pausing retains partial transfer data; on completion, `PauseAsync` has settled parts and may have produced a complete result. Restart a paused or cancelled job by creating a job again with the same options and target; `.part.json` stores transfer metadata, not stream URLs. Resumes use HTTP Range requests when supported; if the server ignores a Range request, the transfer restarts rather than appending duplicate bytes. Expired stream URLs are refreshed and retried within the configured retry limit. This is transfer resumption, not guaranteed continuation across every server or representation change. A cancellation token passed to `StartAsync` cancels the work; one passed to `WaitAsync` stops only that wait.
+
 
 The CLI uses resource subcommands: comments are under `video comments`, ratings under `video rating` / `video rate`, suggestions under `search suggestions`, and feeds/history under `account feed` / `account history`. This reflects the command structure, rather than former top-level commands such as `comments`, `rating`, `suggestions`, and `feed`.
 
@@ -110,7 +183,7 @@ await foreach (var item in yt.Playlists.GetItemsAsync(playlistId, cancellationTo
 
 ## Stream manifests and transcripts
 
-`Videos.GetStreamManifestAsync(videoId)` returns stream metadata, including available audio, video, and muxed stream information and caption tracks. The library exposes manifest data; it does not download media or mux audio/video. Enumerate `Videos.GetTranscriptTracksAsync(videoId)` to discover tracks, then fetch a transcript with `Videos.GetTranscriptAsync(videoId, trackId)`.
+`Videos.GetStreamManifestAsync(videoId)` returns stream metadata, including available audio, video, and muxed stream information and caption tracks. Transcript enumeration is available through the video transcript methods. `YoutubeAPI.Downloads` can select and download supported streams, with optional ffmpeg processing; the API does not record live HLS/DASH streams.
 
 ## Optional cookie authentication
 
@@ -153,7 +226,7 @@ Declare `CancellationToken cancellationToken`, `TimeSpan position`, and the play
 
 ## Transport and model lifetime
 
-The default `YouTubeClient` creates and owns its HTTP transport. If you pass an `HttpClient`, you own that transport's lifetime and should dispose it yourself; the client uses it but does not take ownership. The library exposes `IYouTubeClient`, `IVideosClient`, `ISearchClient`, `IChannelsClient`, `IPlaylistsClient`, `IAccountClient`, and `ICommentsClient` for consumers that want to depend on abstractions. For example:
+The default `YouTubeClient` creates and owns its HTTP transport. If you pass an `HttpClient`, you own that transport's lifetime and should dispose it yourself; the client uses it but does not take ownership. The library exposes `IYouTubeClient`, `IVideosClient`, `ISearchClient`, `IChannelsClient`, `IPlaylistsClient`, `IAccountClient`, `ICommentsClient`, and `IDownloadsClient` for consumers that want to depend on abstractions. For example:
 
 ```csharp
 using var http = new HttpClient();

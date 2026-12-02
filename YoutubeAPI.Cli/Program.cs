@@ -49,9 +49,10 @@ public static class Program
 
     private static RootCommand BuildRoot(OptionDefinitions definitions)
     {
-        var root = new RootCommand("Browse YouTube and manage your account from the terminal.");
+        var root = new RootCommand("Browse YouTube, download media, and manage your account from the terminal.");
         definitions.AddToCommand(root);
         root.Subcommands.Add(VideoCommands.Build(definitions));
+        root.Subcommands.Add(DownloadCommands.Build(definitions));
         root.Subcommands.Add(ChannelCommands.Build(definitions));
         root.Subcommands.Add(PlaylistCommands.Build(definitions));
         root.Subcommands.Add(SearchCommands.Build(definitions));

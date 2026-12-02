@@ -2,6 +2,7 @@ using System.Text.Json.Serialization;
 using YoutubeAPI.Cli.Configuration;
 using YoutubeAPI.Cli.Converters;
 using YoutubeAPI.Cli.Models;
+using YoutubeAPI.Downloads;
 using YoutubeAPI.Models.Account;
 using YoutubeAPI.Models.Channels;
 using YoutubeAPI.Models.Comments;
@@ -35,7 +36,8 @@ namespace YoutubeAPI.Cli.Serialization;
         typeof(JsonStringEnumConverter<PlaylistPrivacy>),
         typeof(JsonStringEnumConverter<LiveBroadcastState>),
         typeof(JsonStringEnumConverter<CommentSort>),
-        typeof(JsonStringEnumConverter<ChannelVideoSort>)
+        typeof(JsonStringEnumConverter<ChannelVideoSort>),
+        typeof(JsonStringEnumConverter<DownloadState>),
     ])]
 [JsonSerializable(typeof(Video))]
 [JsonSerializable(typeof(VideoSummary))]
@@ -95,4 +97,10 @@ namespace YoutubeAPI.Cli.Serialization;
 [JsonSerializable(typeof(CliConfig))]
 [JsonSerializable(typeof(CommentActionResult))]
 [JsonSerializable(typeof(TranslateResult))]
+[JsonSerializable(typeof(DownloadOutputResult))]
+[JsonSerializable(typeof(DownloadOutputProgress))]
+[JsonSerializable(typeof(DownloadOutputJobProgress))]
+[JsonSerializable(typeof(DownloadState))]
+[JsonSerializable(typeof(DownloadNdjsonLine))]
+[JsonSerializable(typeof(DownloadResult))]
 public sealed partial class CliJsonContext : JsonSerializerContext;
