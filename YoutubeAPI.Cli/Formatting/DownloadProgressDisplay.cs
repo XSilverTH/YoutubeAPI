@@ -52,6 +52,8 @@ internal static class DownloadProgressDisplay
         output.Append(label).Append("  ");
         if (item.State is DownloadState.Muxing or DownloadState.PostProcessing)
             output.Append(item.State).Append("  ");
+        else if (item.State == DownloadState.Downloading && item.ActiveItag is { } itag)
+            output.Append("itag ").Append(itag.ToString(CultureInfo.InvariantCulture)).Append("  ");
         if (item.BytesDownloaded <= 0 && item.State == DownloadState.Resolving)
         {
             output.Append("Resolving");

@@ -23,6 +23,23 @@ public sealed class DownloadProgressDisplayTests
     }
 
     [Fact]
+    public void DownloadingShowsActiveItagAndMuxingShowsStageWithoutItag()
+    {
+        var id = Id("dQw4w9WgXcQ");
+        var tail = DownloadProgressDisplay.Render(Batch([
+            new(id, DownloadState.Downloading, 3_000, 4_000, ActiveItag: 251)
+        ]), true);
+        Assert.Contains("itag 251", tail);
+        Assert.Contains("[###############-----]", tail);
+
+        var muxing = DownloadProgressDisplay.Render(Batch([
+            new(id, DownloadState.Muxing, 3_000, 4_000, ActiveItag: 251)
+        ]), true);
+        Assert.Contains("Muxing", muxing);
+        Assert.DoesNotContain("itag", muxing);
+    }
+
+    [Fact]
     public void BatchShowsConcurrentRowsAndIndeterminateTotals()
     {
         var first = Id("dQw4w9WgXcQ");
