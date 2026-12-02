@@ -53,6 +53,38 @@ public class MediaFormatsTests
     }
 
     [Fact]
+    public void SelectPrefersEfficientCodecAfterDisplayQualityAndHonorsFilters()
+    {
+        var manifest = Manifest(
+            video:
+            [
+                new(137, "url", "mp4", "video/mp4", 60_571_581, null, null, 1920, 1080, 60, "1080p60", "avc1"),
+                new(399, "url", "mp4", "video/mp4", 28_870_000, null, null, 1920, 1080, 60, "1080p60", "av01"),
+                new(248, "url", "webm", "video/webm", 20_000_000, null, null, 2560, 1440, 30, "1440p", "vp09"),
+                new(303, "url", "webm", "video/webm", 20_000_000, null, null, 1920, 1080, 120, "1080p120", "vp09")
+            ],
+            audio: [new(251, "url", "webm", "audio/webm", 3_488_649, null, null, "opus", 48000, 2, "high")]);
+
+        var selected = MediaSelection.Select(manifest, new(), true);
+        Assert.Equal(248, selected.Streams[0].Itag); // Higher resolution wins over codec efficiency.
+        Assert.Equal(251, selected.Streams[1].Itag);
+
+        var sameQuality = Manifest(
+            video:
+            [
+                new(137, "url", "mp4", "video/mp4", 60_571_581, null, null, 1920, 1080, 60, "1080p60", "avc1"),
+                new(399, "url", "mp4", "video/mp4", 28_870_000, null, null, 1920, 1080, 60, "1080p60", "av01")
+            ],
+            audio: [new(251, "url", "webm", "audio/webm", 3_488_649, null, null, "opus", 48000, 2, "high")]);
+        Assert.Equal(399, MediaSelection.Select(sameQuality, new(), true).Streams[0].Itag);
+        Assert.Equal(303, MediaSelection.Select(manifest, new() { VideoFilter = stream => stream.Itag is 303 or 137 }, true).Streams[0].Itag);
+        Assert.Equal(137, MediaSelection.Select(sameQuality, new() { VideoFilter = stream => stream.Itag == 137 }, true).Streams[0].Itag);
+        Assert.Equal(720, ((IVideoStreamInfo)MediaSelection.Select(
+            Manifest(video: [Video("mp4", 1080, 1_000_000), Video("mp4", 720, 700_000)], audio: [Audio("mp4", "mp4a", 128_000)]),
+            new() { MaxHeight = 720 }, true).Streams[0]).Height);
+    }
+
+    [Fact]
     public void BuildArgumentsMapsStreamsAndTranscodesRequestedAudio()
     {
         var selection = new MediaSelection([Audio("mp4", "mp4a", 128_000)], "mp3", true);

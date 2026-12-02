@@ -42,14 +42,19 @@ internal sealed record MediaSelection(IReadOnlyList<IStreamInfo> Streams, string
         var processing = RequiresPostprocessing(options);
         var videos = manifest.GetAllVideoStreams().Where(s => options.VideoFilter?.Invoke(s) != false)
             .Where(s => options.MaxHeight is null || s.Height <= options.MaxHeight)
-            .OrderByDescending(s => s.Height ?? 0).ThenByDescending(s => s.Bitrate).ToArray();
+            .OrderByDescending(s => s.Height ?? 0).ThenByDescending(s => s.Framerate ?? 0)
+            // Prefer efficient codecs only after display quality; bitrate is meaningful only within a codec family.
+            .ThenBy(s => CodecRank(s.VideoCodec ?? s.Codecs ?? s.MimeType))
+            .ThenByDescending(s => s.Bitrate).ToArray();
         if (videos.Length == 0)
             throw new InvalidOperationException(options.MaxHeight is null
                 ? "No video stream matches the requested filters."
                 : $"No video stream matches the requested filters at or below {options.MaxHeight}p.");
 
         var muxed = videos.OfType<MuxedStreamInfo>().Where(s => options.AudioFilter?.Invoke(s) != false)
-            .OrderByDescending(s => s.Height ?? 0).ThenByDescending(s => s.Bitrate).FirstOrDefault();
+            .OrderByDescending(s => s.Height ?? 0).ThenByDescending(s => s.Framerate ?? 0)
+            .ThenBy(s => CodecRank(s.VideoCodec ?? s.Codecs ?? s.MimeType))
+            .ThenByDescending(s => s.Bitrate).FirstOrDefault();
         if (options.PreferMuxed && muxed is not null && (!processing || ffmpegAvailable))
             return new([muxed], options.EmbedThumbnail ? "mkv" : muxed.Container, processing);
 
@@ -69,6 +74,17 @@ internal sealed record MediaSelection(IReadOnlyList<IStreamInfo> Streams, string
     private static bool RequiresPostprocessing(DownloadOptions options) =>
         options.Mode == DownloadMode.AudioOnly && options.AudioFormat is not null
         || options.EmbedSubtitles || options.EmbedThumbnail;
+
+    private static int CodecRank(string? codec)
+    {
+        if (codec is null) return 4;
+        if (codec.Contains("av01", StringComparison.OrdinalIgnoreCase)) return 0;
+        if (codec.Contains("vp09", StringComparison.OrdinalIgnoreCase)
+            || codec.Contains("vp9", StringComparison.OrdinalIgnoreCase)) return 1;
+        if (codec.Contains("avc1", StringComparison.OrdinalIgnoreCase)
+            || codec.Contains("avc", StringComparison.OrdinalIgnoreCase)) return 2;
+        return 3;
+    }
 
     private static InvalidOperationException MissingFfmpeg() =>
         new("This selection requires ffmpeg. Set --ffmpeg-path, DownloadOptions.FfmpegPath, or YTAPI_FFMPEG_PATH, or install ffmpeg on PATH; otherwise use a native format and allow muxed fallback.");
