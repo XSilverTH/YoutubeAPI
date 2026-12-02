@@ -3,7 +3,15 @@
     <PropertyGroup>
         <IsPackable>true</IsPackable>
         <PackageId>YoutubeAPI</PackageId>
-        <PackageLicenseExpression>LGPL-3.0</PackageLicenseExpression>
+        <PackageLicenseFile>LICENSE</PackageLicenseFile>
+        <PackageReadmeFile>README.md</PackageReadmeFile>
+        <Description>A .NET library for interacting with YouTube.</Description>
+        <Authors>XSilverTH</Authors>
+        <PackageTags>YouTube API video channels comments .NET</PackageTags>
+        <PackageProjectUrl>https://fjo.xsth.space/XSilverTH/YoutubeAPI</PackageProjectUrl>
+        <RepositoryUrl>https://fjo.xsth.space/XSilverTH/YoutubeAPI.git</RepositoryUrl>
+        <RepositoryType>git</RepositoryType>
+        <PackageReleaseNotes>See CHANGELOG.md for release history and changes.</PackageReleaseNotes>
         <IsAotCompatible>true</IsAotCompatible>
         <IsTrimmable>true</IsTrimmable>
         <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
@@ -11,6 +19,11 @@
         <EnableAotAnalyzer>true</EnableAotAnalyzer>
     </PropertyGroup>
 
+    <ItemGroup>
+        <None Include="../README.md" Pack="true" PackagePath="\" />
+        <None Include="../CHANGELOG.md" Pack="true" PackagePath="\" />
+        <None Include="../LICENSE" Pack="true" PackagePath="\" />
+    </ItemGroup>
 
     <ItemGroup>
         <InternalsVisibleTo Include="YoutubeAPI.Tests"/>
