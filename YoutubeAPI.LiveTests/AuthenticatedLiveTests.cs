@@ -47,7 +47,7 @@ public class AuthenticatedLiveTests
         using var client = LiveTestEnvironment.CreateAuthenticatedClient();
         Assert.NotNull(client);
 
-        var page = await client.Feeds.GetHomePageAsync();
+        var page = await client.Account.GetHomeFeedPageAsync();
         Assert.NotNull(page);
         Assert.NotNull(page.Items);
     }
@@ -61,7 +61,7 @@ public class AuthenticatedLiveTests
         using var client = LiveTestEnvironment.CreateAuthenticatedClient();
         Assert.NotNull(client);
 
-        var page = await client.Feeds.GetSubscriptionsPageAsync();
+        var page = await client.Account.GetSubscriptionsFeedPageAsync();
         Assert.NotNull(page);
         Assert.NotNull(page.Items);
     }
@@ -75,7 +75,7 @@ public class AuthenticatedLiveTests
         using var client = LiveTestEnvironment.CreateAuthenticatedClient();
         Assert.NotNull(client);
 
-        var page = await client.Feeds.GetSubscribedChannelsPageAsync();
+        var page = await client.Account.GetSubscribedChannelsPageAsync();
         Assert.NotNull(page);
         Assert.NotNull(page.Items);
     }
@@ -89,7 +89,7 @@ public class AuthenticatedLiveTests
         using var client1 = LiveTestEnvironment.CreateAuthenticatedClient();
         Assert.NotNull(client1);
 
-        var page = await client1.Feeds.GetHistoryPageAsync();
+        var page = await client1.Account.GetHistoryPageAsync();
         Assert.NotNull(page);
         Assert.NotNull(page.Items);
 
@@ -104,7 +104,7 @@ public class AuthenticatedLiveTests
             using var client2 = LiveTestEnvironment.CreateAuthenticatedClient();
             Assert.NotNull(client2);
 
-            var page2 = await client2.Feeds.GetHistoryPageAsync(imported);
+            var page2 = await client2.Account.GetHistoryPageAsync(imported);
             Assert.NotNull(page2);
             Assert.NotNull(page2.Items);
         }

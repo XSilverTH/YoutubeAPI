@@ -12,9 +12,10 @@ internal sealed class AccountHandler(InnerTubeSession session) : IYouTubeAccount
         return session.GetProfileAsync(cancellationToken);
     }
 
-    public async Task SubscribeAsync(ChannelId channelId, CancellationToken cancellationToken)
+    public async Task SubscribeAsync(ChannelReference channel, CancellationToken cancellationToken)
     {
         session.EnsureAuthenticated();
+        var channelId = await session.ResolveChannelIdAsync(channel, cancellationToken).ConfigureAwait(false);
 
         // 1. Resolve active profile to confirm account and validate identity snapshot
         _ = await GetProfileAsync(cancellationToken).ConfigureAwait(false);
@@ -59,9 +60,10 @@ internal sealed class AccountHandler(InnerTubeSession session) : IYouTubeAccount
                 $"YouTube did not acknowledge the subscribe action for channel '{channelId.Value}'.");
     }
 
-    public async Task UnsubscribeAsync(ChannelId channelId, CancellationToken cancellationToken)
+    public async Task UnsubscribeAsync(ChannelReference channel, CancellationToken cancellationToken)
     {
         session.EnsureAuthenticated();
+        var channelId = await session.ResolveChannelIdAsync(channel, cancellationToken).ConfigureAwait(false);
 
         // 1. Resolve active profile to confirm account and validate identity snapshot
         _ = await GetProfileAsync(cancellationToken).ConfigureAwait(false);

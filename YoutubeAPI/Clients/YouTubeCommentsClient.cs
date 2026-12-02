@@ -6,14 +6,32 @@ using YoutubeAPI.Models.ValueTypes;
 
 namespace YoutubeAPI.Clients;
 
+public interface ICommentsClient
+{
+    Task<Page<CommentThread, CommentThreadsContinuation>> GetThreadsPageAsync(VideoId videoId, CommentSort sort = CommentSort.Top, CancellationToken cancellationToken = default);
+    Task<Page<CommentThread, CommentThreadsContinuation>> GetThreadsPageAsync(string videoId, CommentSort sort = CommentSort.Top, CancellationToken cancellationToken = default);
+    Task<Page<CommentThread, CommentThreadsContinuation>> GetThreadsPageAsync(CommentThreadsContinuation continuation, CancellationToken cancellationToken = default);
+    IAsyncEnumerable<CommentThread> GetThreadsAsync(VideoId videoId, CommentSort sort = CommentSort.Top, CancellationToken cancellationToken = default);
+    IAsyncEnumerable<CommentThread> GetThreadsAsync(string videoId, CommentSort sort = CommentSort.Top, CancellationToken cancellationToken = default);
+    Task<Page<Comment, CommentRepliesContinuation>> GetRepliesPageAsync(CommentRepliesContinuation continuation, CancellationToken cancellationToken = default);
+    IAsyncEnumerable<Comment> GetRepliesAsync(CommentRepliesContinuation continuation, CancellationToken cancellationToken = default);
+    Task<string> TranslateAsync(CommentId commentId, string text, string? targetLanguage = null, CancellationToken cancellationToken = default);
+    Task PerformActionAsync(string action, CancellationToken cancellationToken = default);
+    Task<Comment> CreateAsync(VideoId videoId, string text, CancellationToken cancellationToken = default);
+    Task<Comment> CreateAsync(string videoId, string text, CancellationToken cancellationToken = default);
+    Task<Comment> CreateReplyAsync(string replyAction, string text, CancellationToken cancellationToken = default);
+    Task<Comment> UpdateCommentAsync(string updateAction, string text, CancellationToken cancellationToken = default);
+    Task DeleteCommentAsync(string deleteAction, CancellationToken cancellationToken = default);
+}
+
 /// <summary>
 ///     Provides operations for querying video comment threads and nested replies.
 /// </summary>
-public sealed class YouTubeCommentsClient
+public sealed class YouTubeCommentsClient : ICommentsClient
 {
-    private readonly IYouTubeCommentsHandler? _handler;
+    private readonly IYouTubeCommentsHandler _handler;
 
-    internal YouTubeCommentsClient(IYouTubeCommentsHandler? handler = null)
+    internal YouTubeCommentsClient(IYouTubeCommentsHandler handler)
     {
         _handler = handler;
     }
@@ -35,6 +53,33 @@ public sealed class YouTubeCommentsClient
             ? throw new NotSupportedException("Comments handler is not configured.")
             : _handler.GetThreadsPageAsync(videoId, sort, cancellationToken);
     }
+    public Task<Page<CommentThread, CommentThreadsContinuation>> GetThreadsPageAsync(
+        string videoId,
+        CommentSort sort = CommentSort.Top,
+        CancellationToken cancellationToken = default)
+    {
+        return GetThreadsPageAsync(VideoId.Parse(videoId), sort, cancellationToken);
+    }
+
+    public IAsyncEnumerable<CommentThread> GetThreadsAsync(
+        VideoId videoId,
+        CommentSort sort = CommentSort.Top,
+        CancellationToken cancellationToken = default)
+    {
+        return PageItems.Stream<CommentThread, CommentThreadsContinuation>(
+            token => GetThreadsPageAsync(videoId, sort, token),
+            (continuation, token) => GetThreadsPageAsync(continuation, token),
+            cancellationToken);
+    }
+
+    public IAsyncEnumerable<CommentThread> GetThreadsAsync(
+        string videoId,
+        CommentSort sort = CommentSort.Top,
+        CancellationToken cancellationToken = default)
+    {
+        return GetThreadsAsync(VideoId.Parse(videoId), sort, cancellationToken);
+    }
+
 
     /// <summary>
     ///     Retrieves the next page of top-level comment threads for a YouTube video using a continuation token.
@@ -70,6 +115,16 @@ public sealed class YouTubeCommentsClient
             ? throw new NotSupportedException("Comments handler is not configured.")
             : _handler.GetRepliesPageAsync(continuation, cancellationToken);
     }
+    public IAsyncEnumerable<Comment> GetRepliesAsync(
+        CommentRepliesContinuation continuation,
+        CancellationToken cancellationToken = default)
+    {
+        return PageItems.Stream<Comment, CommentRepliesContinuation>(
+            token => GetRepliesPageAsync(continuation, token),
+            GetRepliesPageAsync,
+            cancellationToken);
+    }
+
 
     /// <summary>
     ///     Translates a comment's text using YouTube's native comment translation endpoint.
@@ -100,31 +155,25 @@ public sealed class YouTubeCommentsClient
     /// <param name="action">The InnerTube <c>performCommentActionEndpoint.action</c> token.</param>
     /// <param name="cancellationToken">A token to cancel the asynchronous operation.</param>
     /// <exception cref="NotSupportedException">Thrown when no underlying handler is configured.</exception>
-    public Task PerformActionAsync(
-        string action,
-        CancellationToken cancellationToken = default)
+    public Task PerformActionAsync(string action, CancellationToken cancellationToken = default)
     {
-        return _handler == null
-            ? throw new NotSupportedException("Comments handler is not configured.")
-            : _handler.PerformActionAsync(action, cancellationToken);
+        return _handler.PerformActionAsync(action, cancellationToken);
     }
 
-    /// <summary>
-    ///     Posts a new top-level comment on a YouTube video.
-    /// </summary>
-    /// <param name="videoId">The target video identifier.</param>
-    /// <param name="text">The comment text to post.</param>
-    /// <param name="cancellationToken">A token to cancel the asynchronous operation.</param>
-    /// <returns>A task yielding the created <see cref="Comment" />.</returns>
-    /// <exception cref="NotSupportedException">Thrown when no underlying handler is configured.</exception>
-    public Task<Comment> CreateCommentAsync(
+    public Task<Comment> CreateAsync(
         VideoId videoId,
         string text,
         CancellationToken cancellationToken = default)
     {
-        return _handler == null
-            ? throw new NotSupportedException("Comments handler is not configured.")
-            : _handler.CreateCommentAsync(videoId, text, cancellationToken);
+        return _handler.CreateCommentAsync(videoId, text, cancellationToken);
+    }
+
+    public Task<Comment> CreateAsync(
+        string videoId,
+        string text,
+        CancellationToken cancellationToken = default)
+    {
+        return CreateAsync(VideoId.Parse(videoId), text, cancellationToken);
     }
 
     /// <summary>

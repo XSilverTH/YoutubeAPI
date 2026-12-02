@@ -438,7 +438,7 @@ public static class Program
                     throw new ArgumentException("Query prefix is required.");
 
                 using var client = CreateClient(options);
-                var suggestions = await client.Suggestions.GetAsync(query, linked.Token);
+                var suggestions = await client.Search.GetSuggestionsAsync(query, linked.Token);
 
                 OutputFormatter.ExecuteList(
                     options,
@@ -969,8 +969,8 @@ public static class Program
 
                 await OutputFormatter.ExecuteCollectionAsync(
                     options,
-                    token => client.Comments.GetThreadsPageAsync(videoId!.Value, sortOrder, token),
-                    (cont, token) => client.Comments.GetThreadsPageAsync(cont, token),
+                    token => client.Videos.Comments.GetThreadsPageAsync(videoId!.Value, sortOrder, token),
+                    (cont, token) => client.Videos.Comments.GetThreadsPageAsync(cont, token),
                     initialContinuation,
                     CliJsonContext.Default.PageEnvelopeCommentThread,
                     CliJsonContext.Default.CommentThread,
@@ -1002,8 +1002,8 @@ public static class Program
 
                 await OutputFormatter.ExecuteCollectionAsync(
                     options,
-                    _ => client.Comments.GetRepliesPageAsync(initialContinuation, linked.Token),
-                    (cont, token) => client.Comments.GetRepliesPageAsync(cont, token),
+                    _ => client.Videos.Comments.GetRepliesPageAsync(initialContinuation, linked.Token),
+                    (cont, token) => client.Videos.Comments.GetRepliesPageAsync(cont, token),
                     initialContinuation,
                     CliJsonContext.Default.PageEnvelopeComment,
                     CliJsonContext.Default.Comment,
@@ -1044,8 +1044,8 @@ public static class Program
 
                 await OutputFormatter.ExecuteCollectionAsync(
                     options,
-                    token => client.Feeds.GetHomePageAsync(token),
-                    (cont, token) => client.Feeds.GetHomePageAsync(cont, token),
+                    token => client.Account.GetHomeFeedPageAsync(token),
+                    (cont, token) => client.Account.GetHomeFeedPageAsync(cont, token),
                     initialContinuation,
                     CliJsonContext.Default.PageEnvelopeFeedItem,
                     CliJsonContext.Default.FeedItem,
@@ -1076,8 +1076,8 @@ public static class Program
 
                 await OutputFormatter.ExecuteCollectionAsync(
                     options,
-                    token => client.Feeds.GetSubscriptionsPageAsync(token),
-                    (cont, token) => client.Feeds.GetSubscriptionsPageAsync(cont, token),
+                    token => client.Account.GetSubscriptionsFeedPageAsync(token),
+                    (cont, token) => client.Account.GetSubscriptionsFeedPageAsync(cont, token),
                     initialContinuation,
                     CliJsonContext.Default.PageEnvelopeFeedItem,
                     CliJsonContext.Default.FeedItem,
@@ -1108,8 +1108,8 @@ public static class Program
 
                 await OutputFormatter.ExecuteCollectionAsync(
                     options,
-                    token => client.Feeds.GetSubscribedChannelsPageAsync(token),
-                    (cont, token) => client.Feeds.GetSubscribedChannelsPageAsync(cont, token),
+                    token => client.Account.GetSubscribedChannelsPageAsync(token),
+                    (cont, token) => client.Account.GetSubscribedChannelsPageAsync(cont, token),
                     initialContinuation,
                     CliJsonContext.Default.PageEnvelopeChannelSummary,
                     CliJsonContext.Default.ChannelSummary,
@@ -1140,8 +1140,8 @@ public static class Program
 
                 await OutputFormatter.ExecuteCollectionAsync(
                     options,
-                    token => client.Feeds.GetHistoryPageAsync(token),
-                    (cont, token) => client.Feeds.GetHistoryPageAsync(cont, token),
+                    token => client.Account.GetHistoryPageAsync(token),
+                    (cont, token) => client.Account.GetHistoryPageAsync(cont, token),
                     initialContinuation,
                     CliJsonContext.Default.PageEnvelopeHistoryEntry,
                     CliJsonContext.Default.HistoryEntry,
@@ -1206,7 +1206,7 @@ public static class Program
 
                 var channelId = ChannelId.Parse(channelRaw);
                 using var client = CreateClient(options);
-                await client.Account.SubscribeAsync(channelId, linked.Token);
+                await client.Channels.SubscribeAsync(ChannelReference.FromId(channelId), linked.Token);
 
                 var result = new AccountActionResult(true, channelId);
                 OutputFormatter.ExecuteSingle(
@@ -1238,7 +1238,7 @@ public static class Program
 
                 var channelId = ChannelId.Parse(channelRaw);
                 using var client = CreateClient(options);
-                await client.Account.UnsubscribeAsync(channelId, linked.Token);
+                await client.Channels.UnsubscribeAsync(ChannelReference.FromId(channelId), linked.Token);
 
                 var result = new AccountActionResult(true, channelId);
                 OutputFormatter.ExecuteSingle(
@@ -1280,7 +1280,7 @@ public static class Program
 
                 var videoId = VideoId.Parse(videoRaw);
                 using var client = CreateClient(options);
-                var rating = await client.Ratings.GetAsync(videoId, linked.Token);
+                var rating = await client.Videos.GetRatingAsync(videoId, linked.Token);
 
                 var result = new RatingGetResult(videoId, rating);
                 OutputFormatter.ExecuteSingle(
@@ -1321,7 +1321,7 @@ public static class Program
                     throw new ArgumentException($"Invalid rating '{ratingRaw}'. Valid values: none, like, dislike.");
 
                 using var client = CreateClient(options);
-                await client.Ratings.SetAsync(videoId, rating, linked.Token);
+                await client.Videos.RateAsync(videoId, rating, linked.Token);
 
                 var result = new RatingActionResult(true, videoId, rating);
                 OutputFormatter.ExecuteSingle(

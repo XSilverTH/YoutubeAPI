@@ -45,61 +45,39 @@ public sealed class YouTubeClient : IDisposable
         var accountHandler = new AccountHandler(_session);
         var ratingsHandler = new RatingsHandler(_session);
 
-        Videos = new YouTubeVideosClient(videosHandler);
-        Search = new YouTubeSearchClient(searchHandler);
-        Suggestions = new YouTubeSuggestionsClient(suggestionsHandler);
-        Channels = new YouTubeChannelsClient(channelsHandler);
+        Videos = new YouTubeVideosClient(videosHandler, ratingsHandler,
+            new YouTubeCommentsClient(commentsHandler));
+        Search = new YouTubeSearchClient(searchHandler, suggestionsHandler);
+        Channels = new YouTubeChannelsClient(channelsHandler, accountHandler);
         Playlists = new YouTubePlaylistsClient(playlistsHandler);
-        Comments = new YouTubeCommentsClient(commentsHandler);
-        Feeds = new YouTubeFeedsClient(feedsHandler);
-        Account = new YouTubeAccountClient(accountHandler);
-        Ratings = new YouTubeRatingsClient(ratingsHandler);
+        Account = new YouTubeAccountClient(accountHandler, feedsHandler);
     }
 
     /// <summary>
     ///     Gets the video metadata and transcript operations client.
     /// </summary>
-    public YouTubeVideosClient Videos { get; }
+    public IVideosClient Videos { get; }
 
     /// <summary>
     ///     Gets the search operations client.
     /// </summary>
-    public YouTubeSearchClient Search { get; }
-
-    /// <summary>
-    ///     Gets the query suggestions client.
-    /// </summary>
-    public YouTubeSuggestionsClient Suggestions { get; }
+    public ISearchClient Search { get; }
 
     /// <summary>
     ///     Gets the channel metadata and tabs operations client.
     /// </summary>
-    public YouTubeChannelsClient Channels { get; }
+    public IChannelsClient Channels { get; }
 
     /// <summary>
     ///     Gets the playlist operations client.
     /// </summary>
-    public YouTubePlaylistsClient Playlists { get; }
-
-    /// <summary>
-    ///     Gets the comment threads and replies operations client.
-    /// </summary>
-    public YouTubeCommentsClient Comments { get; }
-
-    /// <summary>
-    ///     Gets the feeds (Home, Subscriptions, History) operations client.
-    /// </summary>
-    public YouTubeFeedsClient Feeds { get; }
+    public IPlaylistsClient Playlists { get; }
 
     /// <summary>
     ///     Gets the account management operations client.
     /// </summary>
-    public YouTubeAccountClient Account { get; }
+    public IAccountClient Account { get; }
 
-    /// <summary>
-    ///     Gets the video ratings operations client.
-    /// </summary>
-    public YouTubeRatingsClient Ratings { get; }
 
     /// <summary>
     ///     Releases all managed and unmanaged resources held by this <see cref="YouTubeClient" />.

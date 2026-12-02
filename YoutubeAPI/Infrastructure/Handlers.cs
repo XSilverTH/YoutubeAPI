@@ -125,8 +125,8 @@ internal interface IYouTubeFeedsHandler
 internal interface IYouTubeAccountHandler
 {
     Task<Profile> GetProfileAsync(CancellationToken cancellationToken);
-    Task SubscribeAsync(ChannelId channelId, CancellationToken cancellationToken);
-    Task UnsubscribeAsync(ChannelId channelId, CancellationToken cancellationToken);
+    Task SubscribeAsync(ChannelReference channel, CancellationToken cancellationToken);
+    Task UnsubscribeAsync(ChannelReference channel, CancellationToken cancellationToken);
     Task RemoveHistoryEntryAsync(HistoryEntryId entryId, CancellationToken cancellationToken);
     Task ClearHistoryAsync(CancellationToken cancellationToken);
 }

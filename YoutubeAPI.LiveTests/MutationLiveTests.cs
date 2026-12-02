@@ -26,13 +26,13 @@ public class MutationLiveTests
 
         try
         {
-            await client.Account.SubscribeAsync(channelId);
+            await client.Channels.SubscribeAsync(ChannelReference.FromId(channelId));
         }
         finally
         {
             try
             {
-                await client.Account.UnsubscribeAsync(channelId);
+                await client.Channels.UnsubscribeAsync(ChannelReference.FromId(channelId));
             }
             catch
             {
@@ -56,7 +56,7 @@ public class MutationLiveTests
         var originalRating = VideoRating.None;
         try
         {
-            originalRating = await client.Ratings.GetAsync(videoId);
+            originalRating = await client.Videos.GetRatingAsync(videoId);
         }
         catch
         {
@@ -65,13 +65,13 @@ public class MutationLiveTests
 
         try
         {
-            await client.Ratings.SetAsync(videoId, VideoRating.Like);
+            await client.Videos.RateAsync(videoId, VideoRating.Like);
         }
         finally
         {
             try
             {
-                await client.Ratings.SetAsync(videoId,
+                await client.Videos.RateAsync(videoId,
                     originalRating == VideoRating.Like ? VideoRating.None : originalRating);
             }
             catch

@@ -172,13 +172,13 @@ public class PublicLiveTests
     }
 
     [Fact]
-    public async Task CommentsGetThreadsPageAsyncLiveReturnsThreadsAndReplies()
+    public async Task VideosGetCommentsThreadsPageAsyncLiveReturnsThreadsAndReplies()
     {
         if (!LiveTestEnvironment.IsPublicEnabled())
             return;
 
         using var client = new YouTubeClient();
-        var page = await client.Comments.GetThreadsPageAsync(new VideoId(LiveTestEnvironment.KnownPublicVideoId));
+        var page = await client.Videos.Comments.GetThreadsPageAsync(new VideoId(LiveTestEnvironment.KnownPublicVideoId));
         Assert.NotNull(page);
         Assert.NotEmpty(page.Items);
 
@@ -191,20 +191,20 @@ public class PublicLiveTests
         {
             var exported = firstThread.NextReplies.Export();
             var imported = CommentRepliesContinuation.Import(exported);
-            var repliesPage = await client.Comments.GetRepliesPageAsync(imported);
+            var repliesPage = await client.Videos.Comments.GetRepliesPageAsync(imported);
             Assert.NotNull(repliesPage);
         }
     }
 
 
     [Fact]
-    public async Task FeedsGetHomePageAsyncLiveReturnsPage()
+    public async Task AccountHomeFeedGetPageAsyncLiveReturnsPage()
     {
         if (!LiveTestEnvironment.IsPublicEnabled())
             return;
 
         using var client = new YouTubeClient();
-        var page = await client.Feeds.GetHomePageAsync();
+        var page = await client.Account.GetHomeFeedPageAsync();
         Assert.NotNull(page);
         Assert.NotNull(page.Items);
     }

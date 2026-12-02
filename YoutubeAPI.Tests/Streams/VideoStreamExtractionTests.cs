@@ -125,10 +125,9 @@ public class VideoStreamExtractionTests
         });
 
         using var httpClient = new HttpClient(handler);
-        using var session = new InnerTubeSession(new YouTubeClientOptions(), httpClient);
-        var client = new YouTubeVideosClient(new VideosHandler(session));
+        using var client = new YouTubeClient(httpClient);
 
-        var manifest = await client.GetStreamManifestAsync(TestVideoId);
+        var manifest = await client.Videos.GetStreamManifestAsync(TestVideoId);
 
         Assert.False(manifest.IsLive);
         Assert.Equal(TimeSpan.FromSeconds(212), manifest.Duration);
@@ -260,7 +259,8 @@ public class VideoStreamExtractionTests
         var timeProvider = new FixedTimeProvider(fixedTime);
         using var httpClient = new HttpClient(handler);
         using var session = new InnerTubeSession(new YouTubeClientOptions { TimeProvider = timeProvider }, httpClient);
-        var client = new YouTubeVideosClient(new VideosHandler(session));
+        var client = new YouTubeVideosClient(new VideosHandler(session), new RatingsHandler(session),
+            new YouTubeCommentsClient(new CommentsHandler(session)));
 
         var manifest = await client.GetStreamManifestAsync(TestVideoId);
 
@@ -349,7 +349,8 @@ public class VideoStreamExtractionTests
                 InnerTube = new InnerTubeOptions { ProofOfOriginToken = "test-po-token" }
             },
             httpClient);
-        var client = new YouTubeVideosClient(new VideosHandler(session));
+        var client = new YouTubeVideosClient(new VideosHandler(session), new RatingsHandler(session),
+            new YouTubeCommentsClient(new CommentsHandler(session)));
 
         var manifest = await client.GetStreamManifestAsync(TestVideoId);
 
@@ -401,7 +402,8 @@ public class VideoStreamExtractionTests
 
         using var httpClient = new HttpClient(handler);
         using var session = new InnerTubeSession(new YouTubeClientOptions(), httpClient);
-        var client = new YouTubeVideosClient(new VideosHandler(session));
+        var client = new YouTubeVideosClient(new VideosHandler(session), new RatingsHandler(session),
+            new YouTubeCommentsClient(new CommentsHandler(session)));
 
         var manifest = await client.GetStreamManifestAsync(TestVideoId);
 
@@ -437,7 +439,8 @@ public class VideoStreamExtractionTests
 
         using var httpClient = new HttpClient(handler);
         using var session = new InnerTubeSession(options, httpClient);
-        var client = new YouTubeVideosClient(new VideosHandler(session));
+        var client = new YouTubeVideosClient(new VideosHandler(session), new RatingsHandler(session),
+            new YouTubeCommentsClient(new CommentsHandler(session)));
 
         if (authenticated)
         {
@@ -465,7 +468,8 @@ public class VideoStreamExtractionTests
 
         using var httpClient = new HttpClient(handler);
         using var session = new InnerTubeSession(new YouTubeClientOptions(), httpClient);
-        var client = new YouTubeVideosClient(new VideosHandler(session));
+        var client = new YouTubeVideosClient(new VideosHandler(session), new RatingsHandler(session),
+            new YouTubeCommentsClient(new CommentsHandler(session)));
 
         var ex = await Assert.ThrowsAsync<ResourceUnavailableException>(() => client.GetStreamManifestAsync(TestVideoId));
         Assert.Contains("live event", ex.Message);
@@ -512,7 +516,8 @@ public class VideoStreamExtractionTests
         using var session = new InnerTubeSession(
             new YouTubeClientOptions { Authentication = auth },
             httpClient);
-        var client = new YouTubeVideosClient(new VideosHandler(session));
+        var client = new YouTubeVideosClient(new VideosHandler(session), new RatingsHandler(session),
+            new YouTubeCommentsClient(new CommentsHandler(session)));
 
         var ex = await Assert.ThrowsAsync<ResourceUnavailableException>(() => client.GetStreamManifestAsync(TestVideoId));
         Assert.Contains("No playable streams", ex.Message);
@@ -617,7 +622,8 @@ public class VideoStreamExtractionTests
         using var session = new InnerTubeSession(
             new YouTubeClientOptions { TimeProvider = new FixedTimeProvider(fixedTime) },
             httpClient);
-        var client = new YouTubeVideosClient(new VideosHandler(session));
+        var client = new YouTubeVideosClient(new VideosHandler(session), new RatingsHandler(session),
+            new YouTubeCommentsClient(new CommentsHandler(session)));
 
         var manifest = await client.GetStreamManifestAsync(TestVideoId);
 

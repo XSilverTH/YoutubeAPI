@@ -114,6 +114,13 @@ internal sealed class PlaylistsHandler(InnerTubeSession session) : IYouTubePlayl
                 writer.WriteString("title", request.Title);
                 if (!string.IsNullOrEmpty(request.Description)) writer.WriteString("description", request.Description);
                 writer.WriteString("privacyStatus", privacyStr);
+                if (request.InitialVideos is { Count: > 0 } videos)
+                {
+                    writer.WriteStartArray("videoIds");
+                    foreach (var video in videos)
+                        writer.WriteStringValue(video.Value);
+                    writer.WriteEndArray();
+                }
             },
             cancellationToken: cancellationToken).ConfigureAwait(false);
 

@@ -229,15 +229,15 @@ public class SessionTests
         using var client = new YouTubeClient();
         await Assert.ThrowsAsync<AuthenticationRequiredException>(() => client.Account.GetProfileAsync());
         await Assert.ThrowsAsync<AuthenticationRequiredException>(() =>
-            client.Account.SubscribeAsync(new ChannelId("UC1234567890123456789012")));
+            client.Channels.SubscribeAsync(ChannelReference.FromId(new ChannelId("UC1234567890123456789012"))));
         await Assert.ThrowsAsync<AuthenticationRequiredException>(() =>
-            client.Account.UnsubscribeAsync(new ChannelId("UC1234567890123456789012")));
-        await Assert.ThrowsAsync<AuthenticationRequiredException>(() => client.Feeds.GetSubscriptionsPageAsync());
-        await Assert.ThrowsAsync<AuthenticationRequiredException>(() => client.Feeds.GetSubscribedChannelsPageAsync());
-        await Assert.ThrowsAsync<AuthenticationRequiredException>(() => client.Feeds.GetHistoryPageAsync());
+            client.Channels.UnsubscribeAsync(ChannelReference.FromId(new ChannelId("UC1234567890123456789012"))));
+        await Assert.ThrowsAsync<AuthenticationRequiredException>(() => client.Account.GetSubscriptionsFeedPageAsync());
+        await Assert.ThrowsAsync<AuthenticationRequiredException>(() => client.Account.GetSubscribedChannelsPageAsync());
+        await Assert.ThrowsAsync<AuthenticationRequiredException>(() => client.Account.GetHistoryPageAsync());
         await Assert.ThrowsAsync<AuthenticationRequiredException>(() => client.Playlists.GetMinePageAsync());
         await Assert.ThrowsAsync<AuthenticationRequiredException>(() =>
-            client.Ratings.GetAsync(new VideoId("dQw4w9WgXcQ")));
+            client.Videos.GetRatingAsync(new VideoId("dQw4w9WgXcQ")));
     }
 
     [Fact]

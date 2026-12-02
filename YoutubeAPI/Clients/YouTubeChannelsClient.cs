@@ -8,96 +8,117 @@ using YoutubeAPI.Models.Videos;
 
 namespace YoutubeAPI.Clients;
 
-/// <summary>
-///     Provides operations for querying channel metadata, videos, and playlists.
-/// </summary>
-public sealed class YouTubeChannelsClient
+public interface IChannelsClient
 {
-    private readonly IYouTubeChannelsHandler? _handler;
+    Task<Channel> GetAsync(ChannelReference channel, CancellationToken cancellationToken = default);
+    Task<Channel> GetAsync(string channel, CancellationToken cancellationToken = default);
+    Task<Page<VideoSummary, ChannelVideosContinuation>> GetVideosPageAsync(
+        ChannelReference channel, ChannelVideoSort sort = ChannelVideoSort.Newest,
+        CancellationToken cancellationToken = default);
+    Task<Page<VideoSummary, ChannelVideosContinuation>> GetVideosPageAsync(
+        string channel, ChannelVideoSort sort = ChannelVideoSort.Newest,
+        CancellationToken cancellationToken = default);
+    Task<Page<VideoSummary, ChannelVideosContinuation>> GetVideosPageAsync(
+        ChannelVideosContinuation continuation, CancellationToken cancellationToken = default);
+    IAsyncEnumerable<VideoSummary> GetVideosAsync(
+        ChannelReference channel, ChannelVideoSort sort = ChannelVideoSort.Newest,
+        CancellationToken cancellationToken = default);
+    IAsyncEnumerable<VideoSummary> GetVideosAsync(
+        string channel, ChannelVideoSort sort = ChannelVideoSort.Newest,
+        CancellationToken cancellationToken = default);
+    Task<Page<PlaylistSummary, ChannelPlaylistsContinuation>> GetPlaylistsPageAsync(
+        ChannelReference channel, CancellationToken cancellationToken = default);
+    Task<Page<PlaylistSummary, ChannelPlaylistsContinuation>> GetPlaylistsPageAsync(
+        string channel, CancellationToken cancellationToken = default);
+    Task<Page<PlaylistSummary, ChannelPlaylistsContinuation>> GetPlaylistsPageAsync(
+        ChannelPlaylistsContinuation continuation, CancellationToken cancellationToken = default);
+    IAsyncEnumerable<PlaylistSummary> GetPlaylistsAsync(
+        ChannelReference channel, CancellationToken cancellationToken = default);
+    IAsyncEnumerable<PlaylistSummary> GetPlaylistsAsync(
+        string channel, CancellationToken cancellationToken = default);
+    Task SubscribeAsync(ChannelReference channel, CancellationToken cancellationToken = default);
+    Task SubscribeAsync(string channel, CancellationToken cancellationToken = default);
+    Task UnsubscribeAsync(ChannelReference channel, CancellationToken cancellationToken = default);
+    Task UnsubscribeAsync(string channel, CancellationToken cancellationToken = default);
+}
 
-    internal YouTubeChannelsClient(IYouTubeChannelsHandler? handler = null)
+/// <summary>Provides operations for querying and managing YouTube channels.</summary>
+public sealed class YouTubeChannelsClient : IChannelsClient
+{
+    private readonly IYouTubeChannelsHandler _handler;
+    private readonly IYouTubeAccountHandler _account;
+
+    internal YouTubeChannelsClient(IYouTubeChannelsHandler handler, IYouTubeAccountHandler account)
     {
         _handler = handler;
+        _account = account;
     }
 
-    /// <summary>
-    ///     Gets full metadata for a YouTube channel by ID, handle, or URL reference.
-    /// </summary>
-    /// <param name="channel">The channel reference (ID, handle, or URL).</param>
-    /// <param name="cancellationToken">A token to cancel the asynchronous operation.</param>
-    /// <returns>A task yielding the full <see cref="Channel" /> metadata.</returns>
-    /// <exception cref="NotSupportedException">Thrown when no underlying handler is configured.</exception>
-    public Task<Channel> GetAsync(ChannelReference channel, CancellationToken cancellationToken = default)
-    {
-        return _handler == null
-            ? throw new NotSupportedException("Channels handler is not configured.")
-            : _handler.GetAsync(channel, cancellationToken);
-    }
+    public Task<Channel> GetAsync(ChannelReference channel, CancellationToken cancellationToken = default) =>
+        _handler.GetAsync(channel, cancellationToken);
 
-    /// <summary>
-    ///     Retrieves the first page of uploaded videos for a YouTube channel.
-    /// </summary>
-    /// <param name="channel">The channel reference (ID, handle, or URL).</param>
-    /// <param name="sort">The sort order for the video listing (defaults to <see cref="ChannelVideoSort.Newest" />).</param>
-    /// <param name="cancellationToken">A token to cancel the asynchronous operation.</param>
-    /// <returns>A task yielding a page of video summaries with an optional continuation token.</returns>
-    /// <exception cref="NotSupportedException">Thrown when no underlying handler is configured.</exception>
+    public Task<Channel> GetAsync(string channel, CancellationToken cancellationToken = default) =>
+        GetAsync(new ChannelReference(channel), cancellationToken);
+
     public Task<Page<VideoSummary, ChannelVideosContinuation>> GetVideosPageAsync(
-        ChannelReference channel,
-        ChannelVideoSort sort = ChannelVideoSort.Newest,
-        CancellationToken cancellationToken = default)
-    {
-        return _handler == null
-            ? throw new NotSupportedException("Channels handler is not configured.")
-            : _handler.GetVideosPageAsync(channel, sort, cancellationToken);
-    }
+        ChannelReference channel, ChannelVideoSort sort = ChannelVideoSort.Newest,
+        CancellationToken cancellationToken = default) =>
+        _handler.GetVideosPageAsync(channel, sort, cancellationToken);
 
-
-    /// <summary>
-    ///     Retrieves the next page of uploaded videos for a YouTube channel using a continuation token.
-    /// </summary>
-    /// <param name="continuation">The continuation token from a previous channel videos page.</param>
-    /// <param name="cancellationToken">A token to cancel the asynchronous operation.</param>
-    /// <returns>A task yielding the next page of video summaries with an optional continuation token.</returns>
-    /// <exception cref="NotSupportedException">Thrown when no underlying handler is configured.</exception>
     public Task<Page<VideoSummary, ChannelVideosContinuation>> GetVideosPageAsync(
-        ChannelVideosContinuation continuation,
-        CancellationToken cancellationToken = default)
-    {
-        return _handler == null
-            ? throw new NotSupportedException("Channels handler is not configured.")
-            : _handler.GetVideosPageAsync(continuation, cancellationToken);
-    }
+        string channel, ChannelVideoSort sort = ChannelVideoSort.Newest,
+        CancellationToken cancellationToken = default) =>
+        GetVideosPageAsync(new ChannelReference(channel), sort, cancellationToken);
 
-    /// <summary>
-    ///     Retrieves the first page of public playlists published by a YouTube channel.
-    /// </summary>
-    /// <param name="channel">The channel reference (ID, handle, or URL).</param>
-    /// <param name="cancellationToken">A token to cancel the asynchronous operation.</param>
-    /// <returns>A task yielding a page of playlist summaries with an optional continuation token.</returns>
-    /// <exception cref="NotSupportedException">Thrown when no underlying handler is configured.</exception>
-    public Task<Page<PlaylistSummary, ChannelPlaylistsContinuation>> GetPlaylistsPageAsync(
-        ChannelReference channel,
-        CancellationToken cancellationToken = default)
-    {
-        return _handler == null
-            ? throw new NotSupportedException("Channels handler is not configured.")
-            : _handler.GetPlaylistsPageAsync(channel, cancellationToken);
-    }
+    public Task<Page<VideoSummary, ChannelVideosContinuation>> GetVideosPageAsync(
+        ChannelVideosContinuation continuation, CancellationToken cancellationToken = default) =>
+        _handler.GetVideosPageAsync(continuation, cancellationToken);
 
-    /// <summary>
-    ///     Retrieves the next page of public playlists published by a YouTube channel using a continuation token.
-    /// </summary>
-    /// <param name="continuation">The continuation token from a previous channel playlists page.</param>
-    /// <param name="cancellationToken">A token to cancel the asynchronous operation.</param>
-    /// <returns>A task yielding the next page of playlist summaries with an optional continuation token.</returns>
-    /// <exception cref="NotSupportedException">Thrown when no underlying handler is configured.</exception>
+    public IAsyncEnumerable<VideoSummary> GetVideosAsync(
+        ChannelReference channel, ChannelVideoSort sort = ChannelVideoSort.Newest,
+        CancellationToken cancellationToken = default) =>
+        PageItems.Stream<VideoSummary, ChannelVideosContinuation>(
+            token => _handler.GetVideosPageAsync(channel, sort, token),
+            (continuation, token) => _handler.GetVideosPageAsync(continuation, token),
+            cancellationToken);
+
+    public IAsyncEnumerable<VideoSummary> GetVideosAsync(
+        string channel, ChannelVideoSort sort = ChannelVideoSort.Newest,
+        CancellationToken cancellationToken = default) =>
+        GetVideosAsync(new ChannelReference(channel), sort, cancellationToken);
+
     public Task<Page<PlaylistSummary, ChannelPlaylistsContinuation>> GetPlaylistsPageAsync(
-        ChannelPlaylistsContinuation continuation,
-        CancellationToken cancellationToken = default)
-    {
-        return _handler == null
-            ? throw new NotSupportedException("Channels handler is not configured.")
-            : _handler.GetPlaylistsPageAsync(continuation, cancellationToken);
-    }
+        ChannelReference channel, CancellationToken cancellationToken = default) =>
+        _handler.GetPlaylistsPageAsync(channel, cancellationToken);
+
+    public Task<Page<PlaylistSummary, ChannelPlaylistsContinuation>> GetPlaylistsPageAsync(
+        string channel, CancellationToken cancellationToken = default) =>
+        GetPlaylistsPageAsync(new ChannelReference(channel), cancellationToken);
+
+    public Task<Page<PlaylistSummary, ChannelPlaylistsContinuation>> GetPlaylistsPageAsync(
+        ChannelPlaylistsContinuation continuation, CancellationToken cancellationToken = default) =>
+        _handler.GetPlaylistsPageAsync(continuation, cancellationToken);
+
+    public IAsyncEnumerable<PlaylistSummary> GetPlaylistsAsync(
+        ChannelReference channel, CancellationToken cancellationToken = default) =>
+        PageItems.Stream<PlaylistSummary, ChannelPlaylistsContinuation>(
+            token => _handler.GetPlaylistsPageAsync(channel, token),
+            (continuation, token) => _handler.GetPlaylistsPageAsync(continuation, token),
+            cancellationToken);
+
+    public IAsyncEnumerable<PlaylistSummary> GetPlaylistsAsync(
+        string channel, CancellationToken cancellationToken = default) =>
+        GetPlaylistsAsync(new ChannelReference(channel), cancellationToken);
+
+    public Task SubscribeAsync(ChannelReference channel, CancellationToken cancellationToken = default) =>
+        _account.SubscribeAsync(channel, cancellationToken);
+
+    public Task SubscribeAsync(string channel, CancellationToken cancellationToken = default) =>
+        SubscribeAsync(new ChannelReference(channel), cancellationToken);
+
+    public Task UnsubscribeAsync(ChannelReference channel, CancellationToken cancellationToken = default) =>
+        _account.UnsubscribeAsync(channel, cancellationToken);
+
+    public Task UnsubscribeAsync(string channel, CancellationToken cancellationToken = default) =>
+        UnsubscribeAsync(new ChannelReference(channel), cancellationToken);
 }

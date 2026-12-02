@@ -11,4 +11,8 @@ namespace YoutubeAPI.Models.Playlists;
 public sealed record CreatePlaylistRequest(
     string Title,
     string? Description = null,
-    PlaylistPrivacy Privacy = PlaylistPrivacy.Private);
+    PlaylistPrivacy Privacy = PlaylistPrivacy.Private)
+{
+    /// <summary>Optional video IDs to add atomically while creating the playlist.</summary>
+    public IReadOnlyList<YoutubeAPI.Models.ValueTypes.VideoId>? InitialVideos { get; init; }
+}
