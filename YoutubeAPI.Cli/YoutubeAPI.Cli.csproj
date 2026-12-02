@@ -2,6 +2,7 @@
 
     <PropertyGroup>
         <OutputType>Exe</OutputType>
+        <AssemblyName>ytapi</AssemblyName>
         <PublishAot>true</PublishAot>
         <PublishTrimmed>true</PublishTrimmed>
         <TrimMode>full</TrimMode>
@@ -17,6 +18,7 @@
 
     <ItemGroup>
         <PackageReference Include="System.CommandLine"/>
+        <PackageReference Include="Spectre.Console"/>
     </ItemGroup>
 
 </Project>

@@ -1,4 +1,5 @@
 using System.CommandLine;
+using System.CommandLine.Parsing;
 using YoutubeAPI.Cli.Formatting;
 using YoutubeAPI.Cli.Models;
 using YoutubeAPI.Cli.Options;
@@ -7,123 +8,76 @@ using YoutubeAPI.Models.Continuations;
 using YoutubeAPI.Models.Enums;
 using YoutubeAPI.Models.Search;
 
-namespace YoutubeAPI.Cli;
+namespace YoutubeAPI.Cli.Commands;
 
-public static partial class Program
+using static CommandRuntime;
+
+internal static class SearchCommands
 {
-    private static Command BuildSearchCommand(OptionDefinitions defs, CancellationToken rootCt)
+    internal static Command Build(OptionDefinitions defs)
     {
-        var searchCmd = new Command("search", "Search YouTube for videos, channels, and playlists.");
-        var queryArg = new Argument<string?>("query")
-            { Arity = ArgumentArity.ZeroOrOne, Description = "Search query string." };
-        var kindOpt = new Option<string>("--kind")
-            { DefaultValueFactory = _ => "all", Description = "Filter search results: all, video, channel, playlist." };
-        searchCmd.Arguments.Add(queryArg);
-        searchCmd.Options.Add(kindOpt);
+        var search = new Command("search", "Search YouTube for videos, channels, and playlists.");
+        var query = new Argument<string?>("query") { Arity = ArgumentArity.ZeroOrOne, Description = "Search query string." };
+        var kind = new Option<string>("--kind") { DefaultValueFactory = _ => "all", Description = "Filter search results: all, video, channel, playlist." };
+        search.Arguments.Add(query);
+        search.Options.Add(kind);
+        PaginationOptions.AddTo(search);
+        SetNetworkAction(search, defs, (parse, globals, ct) => RunSearch(parse, globals, query, kind, ct));
 
-        searchCmd.SetAction(async (parseResult, ct) =>
+        var suggestions = new Command("suggestions", "Retrieve search query auto-completion suggestions.");
+        var suggestionQuery = new Argument<string>("query") { Description = "Query prefix string." };
+        suggestions.Arguments.Add(suggestionQuery);
+        SetNetworkAction(suggestions, defs, (parse, globals, ct) =>
         {
-            var options = defs.Parse(parseResult);
-            return await ExecuteActionAsync(options.Format, async () =>
-            {
-                using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, rootCt);
-                ValidateOptions(options, true);
-
-                var queryResult = parseResult.GetResult(queryArg);
-                var hasExplicitQuery = queryResult is not null && !queryResult.Implicit &&
-                                       !string.IsNullOrWhiteSpace(parseResult.GetValue(queryArg));
-
-                var kindResult = parseResult.GetResult(kindOpt);
-                var hasExplicitKind = kindResult is not null && !kindResult.Implicit;
-
-                SearchContinuation? initialContinuation = null;
-                SearchRequest? initialRequest = null;
-
-                if (options.HasExplicitContinuation)
-                {
-                    if (hasExplicitQuery)
-                        throw new ArgumentException(
-                            "Search query cannot be specified when resuming with a continuation token.");
-                    if (hasExplicitKind)
-                        throw new ArgumentException(
-                            "--kind cannot be specified when resuming with a continuation token.");
-
-                    initialContinuation = SearchContinuation.Import(options.Continuation!);
-                }
-                else
-                {
-                    var query = parseResult.GetValue(queryArg);
-                    if (string.IsNullOrWhiteSpace(query))
-                        throw new ArgumentException(
-                            "Search query is required when not resuming with a continuation token.");
-
-                    var kindStr = parseResult.GetValue(kindOpt) ?? "all";
-                    if (!Enum.TryParse<SearchKind>(kindStr, true, out var kind))
-                        throw new ArgumentException(
-                            $"Invalid kind '{kindStr}'. Valid values: all, video, channel, playlist.");
-
-                    initialRequest = new SearchRequest(query, kind);
-                }
-
-                using var client = CreateClient(options);
-
-                await OutputFormatter.ExecuteCollectionAsync(
-                    options,
-                    token => client.Search.GetPageAsync(initialRequest!, token),
-                    (cont, token) => client.Search.GetPageAsync(cont, token),
-                    initialContinuation,
-                    CliJsonContext.Default.PageEnvelopeSearchResult,
-                    CliJsonContext.Default.SearchResult,
-                    TableFormatter.RenderSearchResults,
-                    cont => cont.Export(),
-                    linked.Token);
-
-                return 0;
-            });
+            if (parse.GetResult(kind) is { Implicit: false })
+                throw new ArgumentException("--kind is not valid for the suggestions command.");
+            return RunSuggestions(parse, globals, suggestionQuery, ct);
         });
-
-        return searchCmd;
+        search.Subcommands.Add(suggestions);
+        return search;
     }
 
-    // =========================================================================
-    // 3. suggestions
-    // =========================================================================
-    private static Command BuildSuggestionsCommand(OptionDefinitions defs, CancellationToken rootCt)
+    private static async Task<int> RunSearch(ParseResult result, GlobalOptions globals, Argument<string?> queryArg, Option<string> kindOpt, CancellationToken ct)
     {
-        var suggestionsCmd = new Command("suggestions", "Retrieve search query auto-completion suggestions.");
-        var queryArg = new Argument<string>("query") { Description = "Query prefix string." };
-        suggestionsCmd.Arguments.Add(queryArg);
-
-        suggestionsCmd.SetAction(async (parseResult, ct) =>
+        var pagination = PaginationOptions.Parse(result);
+        var hasQuery = result.GetResult(queryArg) is { Implicit: false } && !string.IsNullOrWhiteSpace(result.GetValue(queryArg));
+        var hasKind = result.GetResult(kindOpt) is { Implicit: false };
+        SearchContinuation? continuation = null;
+        SearchRequest? request = null;
+        if (pagination.HasExplicitContinuation)
         {
-            var options = defs.Parse(parseResult);
-            return await ExecuteActionAsync(options.Format, async () =>
+            if (hasQuery) throw new ArgumentException("Search query cannot be specified when resuming with a continuation token.");
+            if (hasKind) throw new ArgumentException("--kind cannot be specified when resuming with a continuation token.");
+            continuation = SearchContinuation.Import(pagination.Continuation!);
+        }
+        else
+        {
+            var query = result.GetValue(queryArg);
+            if (string.IsNullOrWhiteSpace(query)) throw new ArgumentException("Search query is required when not resuming with a continuation token.");
+            var value = result.GetValue(kindOpt) ?? "all";
+            var searchKind = value.ToLowerInvariant() switch
             {
-                using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, rootCt);
-                ValidateOptions(options, false);
-
-                var query = parseResult.GetValue(queryArg);
-                if (string.IsNullOrWhiteSpace(query))
-                    throw new ArgumentException("Query prefix is required.");
-
-                using var client = CreateClient(options);
-                var suggestions = await client.Search.GetSuggestionsAsync(query, linked.Token);
-
-                OutputFormatter.ExecuteList(
-                    options,
-                    suggestions,
-                    CliJsonContext.Default.IReadOnlyListString,
-                    CliJsonContext.Default.String,
-                    TableFormatter.RenderSuggestions);
-
-                return 0;
-            });
-        });
-
-        return suggestionsCmd;
+                "all" => SearchKind.All, "video" => SearchKind.Video, "channel" => SearchKind.Channel, "playlist" => SearchKind.Playlist,
+                _ => throw new ArgumentException($"Invalid kind '{value}'. Valid values: all, video, channel, playlist.")
+            };
+            request = new SearchRequest(query, searchKind);
+        }
+        using var client = CreateClient(globals);
+        await OutputFormatter.ExecuteCollectionAsync(globals, pagination,
+            token => client.Search.GetPageAsync(request!, token),
+            (cont, token) => client.Search.GetPageAsync(cont, token), continuation,
+            CliJsonContext.Default.PageEnvelopeSearchResult, CliJsonContext.Default.SearchResult,
+            TableFormatter.RenderSearchResults, cont => cont.Export(), ct);
+        return 0;
     }
 
-    // =========================================================================
-    // 4. channel
-    // =========================================================================
+    private static async Task<int> RunSuggestions(ParseResult result, GlobalOptions globals, Argument<string> queryArg, CancellationToken ct)
+    {
+        var query = result.GetValue(queryArg);
+        if (string.IsNullOrWhiteSpace(query)) throw new ArgumentException("Query prefix is required.");
+        using var client = CreateClient(globals);
+        var suggestions = await client.Search.GetSuggestionsAsync(query, ct);
+        OutputFormatter.ExecuteList(globals, suggestions, CliJsonContext.Default.IReadOnlyListString, CliJsonContext.Default.String, TableFormatter.RenderSuggestions);
+        return 0;
+    }
 }

@@ -1,4 +1,5 @@
 using System.CommandLine;
+using System.CommandLine.Parsing;
 using YoutubeAPI.Cli.Formatting;
 using YoutubeAPI.Cli.Models;
 using YoutubeAPI.Cli.Options;
@@ -7,176 +8,130 @@ using YoutubeAPI.Models.Continuations;
 using YoutubeAPI.Models.Enums;
 using YoutubeAPI.Models.ValueTypes;
 
-namespace YoutubeAPI.Cli;
+namespace YoutubeAPI.Cli.Commands;
 
-public static partial class Program
+using static CommandRuntime;
+
+internal static class ChannelCommands
 {
-    private static Command BuildChannelCommand(OptionDefinitions defs, CancellationToken rootCt)
+    internal static Command Build(OptionDefinitions defs)
     {
-        var channelCmd = new Command("channel", "Channel metadata, videos, and playlist operations.");
+        var channel = new Command("channel", "Channel metadata, videos, and playlist operations.");
+        var info = new Command("info", "Retrieve full channel metadata.");
+        var infoArg = new Argument<string>("channel") { Description = "Channel ID, handle, or URL." };
+        info.Arguments.Add(infoArg);
+        SetNetworkAction(info, defs, (parse, globals, ct) => RunInfo(parse, globals, infoArg, ct));
+        channel.Subcommands.Add(info);
 
-        // channel info <channel>
-        var infoCmd = new Command("info", "Retrieve full channel metadata.");
-        var channelArg = new Argument<string>("channel") { Description = "Channel ID, handle (@username), or URL." };
-        infoCmd.Arguments.Add(channelArg);
-        infoCmd.SetAction(async (parseResult, ct) =>
-        {
-            var options = defs.Parse(parseResult);
-            return await ExecuteActionAsync(options.Format, async () =>
-            {
-                using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, rootCt);
-                ValidateOptions(options, false);
+        var videos = new Command("videos", "Retrieve videos uploaded by a channel.");
+        var videosArg = new Argument<string?>("channel") { Arity = ArgumentArity.ZeroOrOne, Description = "Channel ID, handle, or URL." };
+        var sort = new Option<string>("--sort") { DefaultValueFactory = _ => "newest", Description = "Sort order: newest, popular, oldest." };
+        videos.Arguments.Add(videosArg);
+        videos.Options.Add(sort);
+        PaginationOptions.AddTo(videos);
+        SetNetworkAction(videos, defs, (parse, globals, ct) => RunVideos(parse, globals, videosArg, sort, ct));
+        channel.Subcommands.Add(videos);
 
-                var channelRaw = parseResult.GetValue(channelArg);
-                if (string.IsNullOrWhiteSpace(channelRaw))
-                    throw new ArgumentException("Channel reference is required.");
+        var playlists = new Command("playlists", "Retrieve public playlists created by a channel.");
+        var playlistsArg = new Argument<string?>("channel") { Arity = ArgumentArity.ZeroOrOne, Description = "Channel ID, handle, or URL." };
+        playlists.Arguments.Add(playlistsArg);
+        PaginationOptions.AddTo(playlists);
+        SetNetworkAction(playlists, defs, (parse, globals, ct) => RunPlaylists(parse, globals, playlistsArg, ct));
+        channel.Subcommands.Add(playlists);
 
-                var channelRef = ChannelReference.Parse(channelRaw);
-                using var client = CreateClient(options);
-                var channel = await client.Channels.GetAsync(channelRef, linked.Token);
-
-                OutputFormatter.ExecuteSingle(
-                    options,
-                    channel,
-                    CliJsonContext.Default.Channel,
-                    TableFormatter.RenderChannel);
-
-                return 0;
-            });
-        });
-        channelCmd.Subcommands.Add(infoCmd);
-
-        // channel videos [<channel>] --sort newest|popular|oldest
-        var videosCmd = new Command("videos", "Retrieve videos uploaded by a channel.");
-        var videosChannelArg = new Argument<string?>("channel")
-            { Arity = ArgumentArity.ZeroOrOne, Description = "Channel reference." };
-        var sortOpt = new Option<string>("--sort")
-            { DefaultValueFactory = _ => "newest", Description = "Sort order: newest, popular, oldest." };
-        videosCmd.Arguments.Add(videosChannelArg);
-        videosCmd.Options.Add(sortOpt);
-        videosCmd.SetAction(async (parseResult, ct) =>
-        {
-            var options = defs.Parse(parseResult);
-            return await ExecuteActionAsync(options.Format, async () =>
-            {
-                using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, rootCt);
-                ValidateOptions(options, true);
-
-                var channelResult = parseResult.GetResult(videosChannelArg);
-                var hasExplicitChannel = channelResult is not null && !channelResult.Implicit &&
-                                         !string.IsNullOrWhiteSpace(parseResult.GetValue(videosChannelArg));
-
-                var sortResult = parseResult.GetResult(sortOpt);
-                var hasExplicitSort = sortResult is not null && !sortResult.Implicit;
-
-                ChannelVideosContinuation? initialContinuation = null;
-                ChannelReference? channelRef = null;
-                var sortOrder = ChannelVideoSort.Newest;
-
-                if (options.HasExplicitContinuation)
-                {
-                    if (hasExplicitChannel)
-                        throw new ArgumentException(
-                            "Channel reference cannot be specified when resuming with a continuation token.");
-                    if (hasExplicitSort)
-                        throw new ArgumentException(
-                            "--sort cannot be specified when resuming with a continuation token.");
-
-                    initialContinuation = ChannelVideosContinuation.Import(options.Continuation!);
-                }
-                else
-                {
-                    var channelRaw = parseResult.GetValue(videosChannelArg);
-                    if (string.IsNullOrWhiteSpace(channelRaw))
-                        throw new ArgumentException(
-                            "Channel reference is required when not resuming with a continuation token.");
-
-                    channelRef = ChannelReference.Parse(channelRaw);
-
-                    var sortStr = parseResult.GetValue(sortOpt) ?? "newest";
-                    if (!Enum.TryParse(sortStr, true, out sortOrder))
-                        throw new ArgumentException(
-                            $"Invalid sort '{sortStr}'. Valid values: newest, popular, oldest.");
-                }
-
-                using var client = CreateClient(options);
-
-                await OutputFormatter.ExecuteCollectionAsync(
-                    options,
-                    token => client.Channels.GetVideosPageAsync(channelRef!.Value, sortOrder, token),
-                    (cont, token) => client.Channels.GetVideosPageAsync(cont, token),
-                    initialContinuation,
-                    CliJsonContext.Default.PageEnvelopeVideoSummary,
-                    CliJsonContext.Default.VideoSummary,
-                    TableFormatter.RenderVideos,
-                    cont => cont.Export(),
-                    linked.Token);
-
-                return 0;
-            });
-        });
-        channelCmd.Subcommands.Add(videosCmd);
-
-        // channel playlists [<channel>]
-        var playlistsCmd = new Command("playlists", "Retrieve public playlists created by a channel.");
-        var playlistsChannelArg = new Argument<string?>("channel")
-            { Arity = ArgumentArity.ZeroOrOne, Description = "Channel reference." };
-        playlistsCmd.Arguments.Add(playlistsChannelArg);
-        playlistsCmd.SetAction(async (parseResult, ct) =>
-        {
-            var options = defs.Parse(parseResult);
-            return await ExecuteActionAsync(options.Format, async () =>
-            {
-                using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, rootCt);
-                ValidateOptions(options, true);
-
-                var channelResult = parseResult.GetResult(playlistsChannelArg);
-                var hasExplicitChannel = channelResult is not null && !channelResult.Implicit &&
-                                         !string.IsNullOrWhiteSpace(parseResult.GetValue(playlistsChannelArg));
-
-                ChannelPlaylistsContinuation? initialContinuation = null;
-                ChannelReference? channelRef = null;
-
-                if (options.HasExplicitContinuation)
-                {
-                    if (hasExplicitChannel)
-                        throw new ArgumentException(
-                            "Channel reference cannot be specified when resuming with a continuation token.");
-
-                    initialContinuation = ChannelPlaylistsContinuation.Import(options.Continuation!);
-                }
-                else
-                {
-                    var channelRaw = parseResult.GetValue(playlistsChannelArg);
-                    if (string.IsNullOrWhiteSpace(channelRaw))
-                        throw new ArgumentException(
-                            "Channel reference is required when not resuming with a continuation token.");
-
-                    channelRef = ChannelReference.Parse(channelRaw);
-                }
-
-                using var client = CreateClient(options);
-
-                await OutputFormatter.ExecuteCollectionAsync(
-                    options,
-                    token => client.Channels.GetPlaylistsPageAsync(channelRef!.Value, token),
-                    (cont, token) => client.Channels.GetPlaylistsPageAsync(cont, token),
-                    initialContinuation,
-                    CliJsonContext.Default.PageEnvelopePlaylistSummary,
-                    CliJsonContext.Default.PlaylistSummary,
-                    TableFormatter.RenderPlaylists,
-                    cont => cont.Export(),
-                    linked.Token);
-
-                return 0;
-            });
-        });
-        channelCmd.Subcommands.Add(playlistsCmd);
-
-        return channelCmd;
+        AddMutation(channel, defs, "subscribe", true);
+        AddMutation(channel, defs, "unsubscribe", false);
+        return channel;
     }
 
-    // =========================================================================
-    // 5. playlist
-    // =========================================================================
+    private static async Task<int> RunInfo(ParseResult result, GlobalOptions globals, Argument<string> arg, CancellationToken ct)
+    {
+        var raw = result.GetValue(arg);
+        if (string.IsNullOrWhiteSpace(raw)) throw new ArgumentException("Channel reference is required.");
+        var reference = ChannelReference.Parse(raw);
+        using var client = CreateClient(globals);
+        var channel = await client.Channels.GetAsync(reference, ct);
+        OutputFormatter.ExecuteSingle(globals, channel, CliJsonContext.Default.Channel, TableFormatter.RenderChannel);
+        return 0;
+    }
+
+    private static async Task<int> RunVideos(ParseResult result, GlobalOptions globals, Argument<string?> arg, Option<string> sortOpt, CancellationToken ct)
+    {
+        var pagination = PaginationOptions.Parse(result);
+        var hasChannel = result.GetResult(arg) is { Implicit: false } && !string.IsNullOrWhiteSpace(result.GetValue(arg));
+        var hasSort = result.GetResult(sortOpt) is { Implicit: false };
+        ChannelVideosContinuation? continuation = null;
+        ChannelReference? channelRef = null;
+        var order = ChannelVideoSort.Newest;
+        if (pagination.HasExplicitContinuation)
+        {
+            if (hasChannel) throw new ArgumentException("Channel reference cannot be specified when resuming with a continuation token.");
+            if (hasSort) throw new ArgumentException("--sort cannot be specified when resuming with a continuation token.");
+            continuation = ChannelVideosContinuation.Import(pagination.Continuation!);
+        }
+        else
+        {
+            var raw = result.GetValue(arg);
+            if (string.IsNullOrWhiteSpace(raw)) throw new ArgumentException("Channel reference is required when not resuming with a continuation token.");
+            channelRef = ChannelReference.Parse(raw);
+            var sort = (result.GetValue(sortOpt) ?? "newest").ToLowerInvariant();
+            order = sort switch { "newest" => ChannelVideoSort.Newest, "popular" => ChannelVideoSort.Popular, "oldest" => ChannelVideoSort.Oldest,
+                _ => throw new ArgumentException($"Invalid sort '{sort}'. Valid values: newest, popular, oldest.") };
+        }
+        using var client = CreateClient(globals);
+        await OutputFormatter.ExecuteCollectionAsync(globals, pagination,
+            token => client.Channels.GetVideosPageAsync(channelRef!.Value, order, token),
+            (cont, token) => client.Channels.GetVideosPageAsync(cont, token), continuation,
+            CliJsonContext.Default.PageEnvelopeVideoSummary, CliJsonContext.Default.VideoSummary,
+            TableFormatter.RenderVideos, cont => cont.Export(), ct);
+        return 0;
+    }
+
+    private static async Task<int> RunPlaylists(ParseResult result, GlobalOptions globals, Argument<string?> arg, CancellationToken ct)
+    {
+        var pagination = PaginationOptions.Parse(result);
+        var hasChannel = result.GetResult(arg) is { Implicit: false } && !string.IsNullOrWhiteSpace(result.GetValue(arg));
+        ChannelPlaylistsContinuation? continuation = null;
+        ChannelReference? channelRef = null;
+        if (pagination.HasExplicitContinuation)
+        {
+            if (hasChannel) throw new ArgumentException("Channel reference cannot be specified when resuming with a continuation token.");
+            continuation = ChannelPlaylistsContinuation.Import(pagination.Continuation!);
+        }
+        else
+        {
+            var raw = result.GetValue(arg);
+            if (string.IsNullOrWhiteSpace(raw)) throw new ArgumentException("Channel reference is required when not resuming with a continuation token.");
+            channelRef = ChannelReference.Parse(raw);
+        }
+        using var client = CreateClient(globals);
+        await OutputFormatter.ExecuteCollectionAsync(globals, pagination,
+            token => client.Channels.GetPlaylistsPageAsync(channelRef!.Value, token),
+            (cont, token) => client.Channels.GetPlaylistsPageAsync(cont, token), continuation,
+            CliJsonContext.Default.PageEnvelopePlaylistSummary, CliJsonContext.Default.PlaylistSummary,
+            TableFormatter.RenderPlaylists, cont => cont.Export(), ct);
+        return 0;
+    }
+
+    private static void AddMutation(Command parent, OptionDefinitions defs, string name, bool subscribe)
+    {
+        var command = new Command(name, subscribe ? "Subscribe to a channel." : "Unsubscribe from a channel.");
+        var arg = new Argument<string>("channel") { Description = "Channel ID, handle, or URL." };
+        command.Arguments.Add(arg);
+        SetNetworkAction(command, defs, async (result, globals, ct) =>
+        {
+            var raw = result.GetValue(arg);
+            if (string.IsNullOrWhiteSpace(raw)) throw new ArgumentException("Channel reference is required.");
+            var reference = ChannelReference.Parse(raw);
+            using var client = CreateClient(globals);
+            var channel = await client.Channels.GetAsync(reference, ct);
+            if (subscribe) await client.Channels.SubscribeAsync(ChannelReference.FromId(channel.Id), ct);
+            else await client.Channels.UnsubscribeAsync(ChannelReference.FromId(channel.Id), ct);
+            var action = new AccountActionResult(true, channel.Id);
+            OutputFormatter.ExecuteSingle(globals, action, CliJsonContext.Default.AccountActionResult,
+                (value, writer) => writer.WriteLine($"✓ {(subscribe ? "Subscribed to" : "Unsubscribed from")} {value.ChannelId.Value}."));
+            return 0;
+        });
+        parent.Subcommands.Add(command);
+    }
 }

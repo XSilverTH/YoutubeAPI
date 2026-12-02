@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
+using YoutubeAPI.Cli.Commands;
 using YoutubeAPI.Cli.Models;
 using YoutubeAPI.Cli.Options;
 using YoutubeAPI.Cli.Serialization;
@@ -9,6 +10,9 @@ namespace YoutubeAPI.Cli.Formatting;
 
 public static class OutputFormatter
 {
+    private static bool IsText(string format) => format == "text";
+    private static bool IsNdjson(string format) => format == "ndjson";
+
     private static void WriteJson<T>(T value, JsonTypeInfo<T> typeInfo, bool pretty)
     {
         var stream = Console.OpenStandardOutput();
@@ -18,24 +22,19 @@ public static class OutputFormatter
         Console.Out.WriteLine();
     }
 
-    private static void WriteNdjsonLine<T>(T value, JsonTypeInfo<T> typeInfo)
-    {
-        var json = JsonSerializer.Serialize(value, typeInfo);
-        Console.Out.WriteLine(json);
-    }
+    private static void WriteNdjsonLine<T>(T value, JsonTypeInfo<T> typeInfo) =>
+        Console.Out.WriteLine(JsonSerializer.Serialize(value, typeInfo));
 
     public static void WriteError(string format, string type, string message)
     {
-        if (string.Equals(format, "table", StringComparison.OrdinalIgnoreCase))
+        if (IsText(format))
         {
-            Console.Error.WriteLine($"Error ({type}): {message}");
+            Ansi.WriteError(message);
+            return;
         }
-        else
-        {
-            var errorEnvelope = new CliErrorEnvelope(new CliError(type, message));
-            var json = JsonSerializer.Serialize(errorEnvelope, CliJsonContext.Default.CliErrorEnvelope);
-            Console.Error.WriteLine(json);
-        }
+
+        var envelope = new CliErrorEnvelope(new CliError(type, message));
+        Console.Error.WriteLine(JsonSerializer.Serialize(envelope, CliJsonContext.Default.CliErrorEnvelope));
     }
 
     public static void ExecuteSingle<T>(
@@ -44,9 +43,9 @@ public static class OutputFormatter
         JsonTypeInfo<T> typeInfo,
         Action<T, TextWriter> renderTable)
     {
-        if (string.Equals(options.Format, "table", StringComparison.OrdinalIgnoreCase))
-            renderTable(value, Console.Out);
-        else if (string.Equals(options.Format, "ndjson", StringComparison.OrdinalIgnoreCase))
+        if (IsText(options.Format))
+            CommandRuntime.WriteText(writer => renderTable(value, writer));
+        else if (IsNdjson(options.Format))
             WriteNdjsonLine(value, typeInfo);
         else
             WriteJson(value, typeInfo, options.Pretty);
@@ -59,17 +58,20 @@ public static class OutputFormatter
         JsonTypeInfo<T> itemTypeInfo,
         Action<IReadOnlyList<T>, TextWriter> renderTable)
     {
-        if (string.Equals(options.Format, "table", StringComparison.OrdinalIgnoreCase))
-            renderTable(list, Console.Out);
-        else if (string.Equals(options.Format, "ndjson", StringComparison.OrdinalIgnoreCase))
+        if (IsText(options.Format))
+            CommandRuntime.WriteText(writer => renderTable(list, writer));
+        else if (IsNdjson(options.Format))
+        {
             foreach (var item in list)
                 WriteNdjsonLine(item, itemTypeInfo);
+        }
         else
             WriteJson(list, listTypeInfo, options.Pretty);
     }
 
     public static async Task ExecuteCollectionAsync<TItem, TContinuation>(
         GlobalOptions options,
+        PaginationOptions pagination,
         Func<CancellationToken, Task<Page<TItem, TContinuation>>> fetchFirstPage,
         Func<TContinuation, CancellationToken, Task<Page<TItem, TContinuation>>> fetchNextPage,
         TContinuation? initialContinuation,
@@ -80,68 +82,65 @@ public static class OutputFormatter
         CancellationToken cancellationToken)
         where TContinuation : class
     {
-        var maxPages = options.All ? int.MaxValue : options.Pages;
-        var isNdjson = string.Equals(options.Format, "ndjson", StringComparison.OrdinalIgnoreCase);
-        var isTable = string.Equals(options.Format, "table", StringComparison.OrdinalIgnoreCase);
-
+        var maxPages = pagination.Limit.HasValue || pagination.All ? int.MaxValue : pagination.Pages;
+        var isNdjson = IsNdjson(options.Format);
+        var isText = IsText(options.Format);
         var allItems = isNdjson ? null : new List<TItem>();
+        var pagesFetched = 0;
+        var remaining = pagination.Limit;
+        var hitMidPage = false;
+        var currentPage = initialContinuation is not null
+            ? await fetchNextPage(initialContinuation, cancellationToken)
+            : await fetchFirstPage(cancellationToken);
+        pagesFetched++;
 
-        Page<TItem, TContinuation> currentPage;
-        if (initialContinuation is not null)
-            currentPage = await fetchNextPage(initialContinuation, cancellationToken);
-        else
-            currentPage = await fetchFirstPage(cancellationToken);
-
-        var pagesFetched = 1;
-
-        if (isNdjson)
+        while (true)
         {
-            foreach (var item in currentPage.Items) WriteNdjsonLine(item, itemTypeInfo);
-            await Console.Out.FlushAsync(cancellationToken);
-        }
-        else
-        {
-            allItems!.AddRange(currentPage.Items);
-        }
-
-        while (pagesFetched < maxPages && currentPage.Next is not null)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            currentPage = await fetchNextPage(currentPage.Next, cancellationToken);
-            pagesFetched++;
+            var count = remaining is int limit
+                ? Math.Min(currentPage.Items.Count, limit)
+                : currentPage.Items.Count;
+            if (count < currentPage.Items.Count)
+                hitMidPage = true;
 
             if (isNdjson)
             {
-                foreach (var item in currentPage.Items) WriteNdjsonLine(item, itemTypeInfo);
+                for (var i = 0; i < count; i++)
+                    WriteNdjsonLine(currentPage.Items[i], itemTypeInfo);
                 await Console.Out.FlushAsync(cancellationToken);
             }
             else
             {
-                allItems!.AddRange(currentPage.Items);
+                for (var i = 0; i < count; i++)
+                    allItems!.Add(currentPage.Items[i]);
             }
+
+            if (remaining is int remainingCount)
+                remaining = remainingCount - count;
+            if (hitMidPage || remaining == 0 ||
+                currentPage.Next is null || pagesFetched >= maxPages)
+                break;
+
+            cancellationToken.ThrowIfCancellationRequested();
+            currentPage = await fetchNextPage(currentPage.Next, cancellationToken);
+            pagesFetched++;
         }
+
+        var continuation = !hitMidPage && currentPage.Next is not null
+            ? exportContinuation(currentPage.Next)
+            : null;
 
         if (isNdjson)
         {
-            if (currentPage.Next is not null)
-            {
-                var export = exportContinuation(currentPage.Next);
-                var control = new NdjsonContinuationControl(export);
-                WriteNdjsonLine(control, CliJsonContext.Default.NdjsonContinuationControl);
-            }
+            if (continuation is not null)
+                WriteNdjsonLine(new NdjsonContinuationControl(continuation), CliJsonContext.Default.NdjsonContinuationControl);
+        }
+        else if (isText)
+        {
+            CommandRuntime.WriteText(writer => renderTable(allItems!, continuation, writer));
         }
         else
         {
-            var nextExport = currentPage.Next is not null ? exportContinuation(currentPage.Next) : null;
-            if (isTable)
-            {
-                renderTable(allItems!, nextExport, Console.Out);
-            }
-            else
-            {
-                var envelope = new PageEnvelope<TItem>(allItems!, nextExport);
-                WriteJson(envelope, pageTypeInfo, options.Pretty);
-            }
+            WriteJson(new PageEnvelope<TItem>(allItems!, continuation), pageTypeInfo, options.Pretty);
         }
     }
 }

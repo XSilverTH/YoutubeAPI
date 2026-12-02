@@ -1,201 +1,214 @@
 using System.CommandLine;
+using System.Text.Json.Serialization.Metadata;
 using YoutubeAPI.Cli.Formatting;
 using YoutubeAPI.Cli.Models;
 using YoutubeAPI.Cli.Options;
 using YoutubeAPI.Cli.Serialization;
-using YoutubeAPI.Models.Continuations;
+using YoutubeAPI.Exceptions;
 using YoutubeAPI.Models.Enums;
+using YoutubeAPI.Models.Streams;
 using YoutubeAPI.Models.ValueTypes;
+using static YoutubeAPI.Cli.Commands.CommandRuntime;
 
-namespace YoutubeAPI.Cli;
+namespace YoutubeAPI.Cli.Commands;
 
-public static partial class Program
+internal static class VideoCommands
 {
-    private static Command BuildVideoCommand(OptionDefinitions defs, CancellationToken rootCt)
+    internal static Command Build(OptionDefinitions defs)
     {
-        var videoCmd = new Command("video", "Video metadata and transcript operations.");
-
-        // video info <video>
-        var infoCmd = new Command("info", "Retrieve full video metadata.");
-        var videoArg = new Argument<string>("video") { Description = "Video ID or YouTube URL." };
-        infoCmd.Arguments.Add(videoArg);
-        infoCmd.SetAction(async (parseResult, ct) =>
-        {
-            var options = defs.Parse(parseResult);
-            return await ExecuteActionAsync(options.Format, async () =>
-            {
-                using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, rootCt);
-                ValidateOptions(options, false);
-
-                var videoRaw = parseResult.GetValue(videoArg);
-                if (string.IsNullOrWhiteSpace(videoRaw))
-                    throw new ArgumentException("Video identifier is required.");
-
-                var videoId = VideoId.Parse(videoRaw);
-                using var client = CreateClient(options);
-                var video = await client.Videos.GetAsync(videoId, linked.Token);
-
-                OutputFormatter.ExecuteSingle(
-                    options,
-                    video,
-                    CliJsonContext.Default.Video,
-                    TableFormatter.RenderVideo);
-
-                return 0;
-            });
-        });
-        videoCmd.Subcommands.Add(infoCmd);
-
-        // video transcripts <video>
-        var transcriptsCmd = new Command("transcripts", "List available transcript tracks for a video.");
-        var transcriptsVideoArg = new Argument<string>("video") { Description = "Video ID or YouTube URL." };
-        transcriptsCmd.Arguments.Add(transcriptsVideoArg);
-        transcriptsCmd.SetAction(async (parseResult, ct) =>
-        {
-            var options = defs.Parse(parseResult);
-            return await ExecuteActionAsync(options.Format, async () =>
-            {
-                using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, rootCt);
-                ValidateOptions(options, false);
-
-                var videoRaw = parseResult.GetValue(transcriptsVideoArg);
-                if (string.IsNullOrWhiteSpace(videoRaw))
-                    throw new ArgumentException("Video identifier is required.");
-
-                var videoId = VideoId.Parse(videoRaw);
-                using var client = CreateClient(options);
-                var tracks = await client.Videos.GetTranscriptTracksAsync(videoId, linked.Token);
-
-                OutputFormatter.ExecuteList(
-                    options,
-                    tracks,
-                    CliJsonContext.Default.IReadOnlyListTranscriptTrack,
-                    CliJsonContext.Default.TranscriptTrack,
-                    TableFormatter.RenderTranscriptTracks);
-
-                return 0;
-            });
-        });
-        videoCmd.Subcommands.Add(transcriptsCmd);
-
-        // video transcript <video> --track <track-id>
-        var transcriptCmd = new Command("transcript", "Retrieve timed cues for a specific transcript track.");
-        var transcriptVideoArg = new Argument<string>("video") { Description = "Video ID or YouTube URL." };
-        var trackOption = new Option<string>("--track") { Description = "Transcript track ID.", Required = true };
-        transcriptCmd.Arguments.Add(transcriptVideoArg);
-        transcriptCmd.Options.Add(trackOption);
-        transcriptCmd.SetAction(async (parseResult, ct) =>
-        {
-            var options = defs.Parse(parseResult);
-            return await ExecuteActionAsync(options.Format, async () =>
-            {
-                using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, rootCt);
-                ValidateOptions(options, false);
-
-                var videoRaw = parseResult.GetValue(transcriptVideoArg);
-                if (string.IsNullOrWhiteSpace(videoRaw))
-                    throw new ArgumentException("Video identifier is required.");
-
-                var trackRaw = parseResult.GetValue(trackOption);
-                if (string.IsNullOrWhiteSpace(trackRaw))
-                    throw new ArgumentException("--track option is required.");
-
-                var videoId = VideoId.Parse(videoRaw);
-                var trackId = TranscriptTrackId.Parse(trackRaw);
-                using var client = CreateClient(options);
-                var transcript = await client.Videos.GetTranscriptAsync(videoId, trackId, linked.Token);
-
-                OutputFormatter.ExecuteSingle(
-                    options,
-                    transcript,
-                    CliJsonContext.Default.Transcript,
-                    TableFormatter.RenderTranscript);
-
-                return 0;
-            });
-        });
-        videoCmd.Subcommands.Add(transcriptCmd);
-
-        return videoCmd;
+        var video = new Command("video", "Video metadata, playback, transcripts, ratings, and comments.");
+        video.Subcommands.Add(BuildSingle("info", "Retrieve full video metadata.", defs,
+            (client, id, ct) => client.Videos.GetAsync(id, ct),
+            CliJsonContext.Default.Video, TableFormatter.RenderVideo));
+        video.Subcommands.Add(BuildStreams(defs));
+        video.Subcommands.Add(BuildProgress(defs));
+        video.Subcommands.Add(BuildTranscripts(defs));
+        video.Subcommands.Add(BuildTranscript(defs));
+        video.Subcommands.Add(BuildRating(defs));
+        video.Subcommands.Add(BuildRate(defs));
+        video.Subcommands.Add(CommentCommands.Build(defs));
+        return video;
     }
 
-    private static Command BuildRatingCommand(OptionDefinitions defs, CancellationToken rootCt)
+    private static Command BuildSingle<T>(string name, string description, OptionDefinitions defs,
+        Func<YoutubeAPI.YouTubeClient, VideoId, CancellationToken, Task<T>> fetch,
+        JsonTypeInfo<T> typeInfo, Action<T, TextWriter> render)
     {
-        var ratingCmd = new Command("rating", "Video rating querying and modification operations.");
-
-        // rating get <video>
-        var getCmd = new Command("get", "Get the current rating given to a video.");
-        var getVideoArg = new Argument<string>("video") { Description = "Video ID or URL." };
-        getCmd.Arguments.Add(getVideoArg);
-        getCmd.SetAction(async (parseResult, ct) =>
+        var command = new Command(name, description);
+        var videoArg = new Argument<string>("video") { Description = "Video ID or URL." };
+        command.Arguments.Add(videoArg);
+        SetNetworkAction(command, defs, async (result, options, ct) =>
         {
-            var options = defs.Parse(parseResult);
-            return await ExecuteActionAsync(options.Format, async () =>
-            {
-                using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, rootCt);
-                ValidateOptions(options, false);
-
-                var videoRaw = parseResult.GetValue(getVideoArg);
-                if (string.IsNullOrWhiteSpace(videoRaw))
-                    throw new ArgumentException("Video ID is required.");
-
-                var videoId = VideoId.Parse(videoRaw);
-                using var client = CreateClient(options);
-                var rating = await client.Videos.GetRatingAsync(videoId, linked.Token);
-
-                var result = new RatingGetResult(videoId, rating);
-                OutputFormatter.ExecuteSingle(
-                    options,
-                    result,
-                    CliJsonContext.Default.RatingGetResult,
-                    TableFormatter.RenderRatingGet);
-
-                return 0;
-            });
+            var id = VideoId.Parse(result.GetValue(videoArg)!);
+            using var client = CreateClient(options);
+            var value = await fetch(client, id, ct);
+            OutputFormatter.ExecuteSingle(options, value, typeInfo, render);
+            return 0;
         });
-        ratingCmd.Subcommands.Add(getCmd);
+        return command;
+    }
 
-        // rating set <video> <rating>
-        var setCmd = new Command("set", "Set the rating (none, like, dislike) for a video.");
-        var setVideoArg = new Argument<string>("video") { Description = "Video ID or URL." };
-        var ratingArg = new Argument<string>("rating") { Description = "Rating: none, like, dislike." };
-        setCmd.Arguments.Add(setVideoArg);
-        setCmd.Arguments.Add(ratingArg);
-        setCmd.SetAction(async (parseResult, ct) =>
+    private static Command BuildStreams(OptionDefinitions defs)
+    {
+        var command = new Command("streams", "Show available media streams, captions, and manifest metadata.");
+        var videoArg = new Argument<string>("video") { Description = "Video ID or URL." };
+        var bestAudio = new Option<bool>("--best-audio") { Description = "Keep only the preferred audio-only stream." };
+        var quality = new Option<string?>("--quality") { Description = "Filter video streams by exact quality label (for example 720p60); a height such as 720 also works." };
+        command.Arguments.Add(videoArg);
+        command.Options.Add(bestAudio);
+        command.Options.Add(quality);
+        SetNetworkAction(command, defs, async (parse, options, ct) =>
         {
-            var options = defs.Parse(parseResult);
-            return await ExecuteActionAsync(options.Format, async () =>
+            var id = VideoId.Parse(parse.GetValue(videoArg)!);
+            var requestedQuality = parse.GetValue(quality);
+            using var client = CreateClient(options);
+            var manifest = await client.Videos.GetStreamManifestAsync(id, ct);
+            if (parse.GetValue(bestAudio) || requestedQuality is not null)
             {
-                using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, rootCt);
-                ValidateOptions(options, false);
-
-                var videoRaw = parseResult.GetValue(setVideoArg);
-                var ratingRaw = parseResult.GetValue(ratingArg);
-
-                if (string.IsNullOrWhiteSpace(videoRaw))
-                    throw new ArgumentException("Video ID is required.");
-                if (string.IsNullOrWhiteSpace(ratingRaw))
-                    throw new ArgumentException("Rating is required.");
-
-                var videoId = VideoId.Parse(videoRaw);
-                if (!Enum.TryParse<VideoRating>(ratingRaw, true, out var rating))
-                    throw new ArgumentException($"Invalid rating '{ratingRaw}'. Valid values: none, like, dislike.");
-
-                using var client = CreateClient(options);
-                await client.Videos.RateAsync(videoId, rating, linked.Token);
-
-                var result = new RatingActionResult(true, videoId, rating);
-                OutputFormatter.ExecuteSingle(
-                    options,
-                    result,
-                    CliJsonContext.Default.RatingActionResult,
-                    TableFormatter.RenderRatingAction);
-
-                return 0;
-            });
+                var muxed = manifest.MuxedStreams;
+                var videos = manifest.VideoOnlyStreams;
+                var audio = manifest.AudioOnlyStreams;
+                if (requestedQuality is not null)
+                {
+                    muxed = muxed.Where(s => MatchesQuality(s, requestedQuality)).ToArray();
+                    videos = videos.Where(s => MatchesQuality(s, requestedQuality)).ToArray();
+                    if (muxed.Count == 0 && videos.Count == 0)
+                        throw new ResourceUnavailableException($"No video stream matching quality '{requestedQuality}' is available.");
+                }
+                if (parse.GetValue(bestAudio))
+                {
+                    var preferred = manifest.GetBestAudioStream()
+                        ?? throw new ResourceUnavailableException("No audio-only stream is available.");
+                    audio = [preferred];
+                    if (requestedQuality is null)
+                    {
+                        muxed = [];
+                        videos = [];
+                    }
+                }
+                manifest = new StreamManifest(muxed, videos, audio, manifest.ClosedCaptions,
+                    manifest.Duration, manifest.ExpiresAt, manifest.UserAgent, manifest.HlsManifestUrl,
+                    manifest.DashManifestUrl, manifest.IsLive, manifest.AvailableAt);
+            }
+            OutputFormatter.ExecuteSingle(options, manifest, CliJsonContext.Default.StreamManifest,
+                TableFormatter.RenderStreamManifest);
+            return 0;
         });
-        ratingCmd.Subcommands.Add(setCmd);
+        return command;
+    }
 
-        return ratingCmd;
+    private static bool MatchesQuality(IVideoStreamInfo stream, string requested)
+    {
+        if (string.Equals(stream.QualityLabel, requested, StringComparison.OrdinalIgnoreCase))
+            return true;
+        return int.TryParse(requested, out var height) && stream.Height == height;
+    }
+
+    private static Command BuildProgress(OptionDefinitions defs)
+    {
+        var command = new Command("progress", "Show playback progress for a video.");
+        var videoArg = new Argument<string>("video") { Description = "Video ID or URL." };
+        command.Arguments.Add(videoArg);
+        SetNetworkAction(command, defs, async (parse, options, ct) =>
+        {
+            var id = VideoId.Parse(parse.GetValue(videoArg)!);
+            using var client = CreateClient(options);
+            var progress = await client.Videos.GetPlaybackProgressAsync(id, ct);
+            var result = new VideoProgressResult(id, progress);
+            OutputFormatter.ExecuteSingle(options, result, CliJsonContext.Default.VideoProgressResult,
+                TableFormatter.RenderPlaybackProgress);
+            return 0;
+        });
+        return command;
+    }
+
+    private static Command BuildTranscripts(OptionDefinitions defs) => BuildList("transcripts",
+        "List available transcript tracks for a video.", defs,
+        (client, id, ct) => client.Videos.GetTranscriptTracksAsync(id, ct),
+        CliJsonContext.Default.IReadOnlyListTranscriptTrack, CliJsonContext.Default.TranscriptTrack,
+        TableFormatter.RenderTranscriptTracks);
+
+    private static Command BuildList<T>(string name, string description, OptionDefinitions defs,
+        Func<YoutubeAPI.YouTubeClient, VideoId, CancellationToken, Task<IReadOnlyList<T>>> fetch,
+        JsonTypeInfo<IReadOnlyList<T>> listInfo, JsonTypeInfo<T> itemInfo,
+        Action<IReadOnlyList<T>, TextWriter> render)
+    {
+        var command = new Command(name, description);
+        var videoArg = new Argument<string>("video") { Description = "Video ID or URL." };
+        command.Arguments.Add(videoArg);
+        SetNetworkAction(command, defs, async (parse, options, ct) =>
+        {
+            var id = VideoId.Parse(parse.GetValue(videoArg)!);
+            using var client = CreateClient(options);
+            var items = await fetch(client, id, ct);
+            OutputFormatter.ExecuteList(options, items, listInfo, itemInfo, render);
+            return 0;
+        });
+        return command;
+    }
+
+    private static Command BuildTranscript(OptionDefinitions defs)
+    {
+        var command = new Command("transcript", "Retrieve timed cues for a transcript track.");
+        var videoArg = new Argument<string>("video") { Description = "Video ID or URL." };
+        var trackArg = new Argument<string>("track-id") { Description = "Transcript track ID." };
+        command.Arguments.Add(videoArg);
+        command.Arguments.Add(trackArg);
+        SetNetworkAction(command, defs, async (parse, options, ct) =>
+        {
+            var id = VideoId.Parse(parse.GetValue(videoArg)!);
+            var track = TranscriptTrackId.Parse(parse.GetValue(trackArg)!);
+            using var client = CreateClient(options);
+            var transcript = await client.Videos.GetTranscriptAsync(id, track, ct);
+            OutputFormatter.ExecuteSingle(options, transcript, CliJsonContext.Default.Transcript,
+                TableFormatter.RenderTranscript);
+            return 0;
+        });
+        return command;
+    }
+
+    private static Command BuildRating(OptionDefinitions defs)
+    {
+        var command = new Command("rating", "Show the current rating for a video.");
+        var videoArg = new Argument<string>("video") { Description = "Video ID or URL." };
+        command.Arguments.Add(videoArg);
+        SetNetworkAction(command, defs, async (parse, options, ct) =>
+        {
+            var id = VideoId.Parse(parse.GetValue(videoArg)!);
+            using var client = CreateClient(options);
+            var rating = await client.Videos.GetRatingAsync(id, ct);
+            var result = new RatingGetResult(id, rating);
+            OutputFormatter.ExecuteSingle(options, result, CliJsonContext.Default.RatingGetResult,
+                TableFormatter.RenderRatingGet);
+            return 0;
+        });
+        return command;
+    }
+
+    private static Command BuildRate(OptionDefinitions defs)
+    {
+        var command = new Command("rate", "Set a video rating (like, dislike, or none).");
+        var videoArg = new Argument<string>("video") { Description = "Video ID or URL." };
+        var ratingArg = new Argument<string>("rating") { Description = "Rating: like, dislike, or none." };
+        command.Arguments.Add(videoArg);
+        command.Arguments.Add(ratingArg);
+        SetNetworkAction(command, defs, async (parse, options, ct) =>
+        {
+            var id = VideoId.Parse(parse.GetValue(videoArg)!);
+            var rating = parse.GetValue(ratingArg)!.ToLowerInvariant() switch
+            {
+                "like" => VideoRating.Like,
+                "dislike" => VideoRating.Dislike,
+                "none" => VideoRating.None,
+                _ => throw new ArgumentException("Rating must be like, dislike, or none. Valid values: like, dislike, none.")
+            };
+            using var client = CreateClient(options);
+            await client.Videos.RateAsync(id, rating, ct);
+            var result = new RatingActionResult(true, id, rating);
+            OutputFormatter.ExecuteSingle(options, result, CliJsonContext.Default.RatingActionResult,
+                TableFormatter.RenderRatingAction);
+            return 0;
+        });
+        return command;
     }
 }

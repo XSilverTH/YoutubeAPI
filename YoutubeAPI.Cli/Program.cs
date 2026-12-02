@@ -1,223 +1,77 @@
 using System.CommandLine;
+using System.CommandLine.Help;
+using YoutubeAPI.Cli.Commands;
 using YoutubeAPI.Cli.Formatting;
 using YoutubeAPI.Cli.Options;
 using YoutubeAPI.Exceptions;
 
 namespace YoutubeAPI.Cli;
 
-public static partial class Program
+public static class Program
 {
     public static async Task<int> Main(string[] args)
     {
-        var cts = new CancellationTokenSource();
-        ConsoleCancelEventHandler cancelHandler = (_, e) =>
-        {
-            e.Cancel = true;
-            try
-            {
-                // The handler is detached before cts is disposed in the finally block below.
-                // ReSharper disable once AccessToDisposedClosure
-                cts.Cancel();
-            }
-            catch (ObjectDisposedException)
-            {
-                // The cancellation callback may race with application shutdown.
-            }
-        };
-        Console.CancelKeyPress += cancelHandler;
-
-        var format = GetFormatEarly(args);
+        var definitions = GlobalOptions.CreateDefinitions();
+        var root = BuildRoot(definitions);
+        var result = root.Parse(args);
 
         try
         {
-            var defs = GlobalOptions.CreateDefinitions();
-            var rootCommand = BuildCommandTree(defs, cts.Token);
-
-            var parseResult = rootCommand.Parse(args);
-            if (parseResult.Errors.Count <= 0) return await parseResult.InvokeAsync(null, cts.Token);
-            var message = string.Join("; ", parseResult.Errors.Select(e => e.Message));
-            OutputFormatter.WriteError(format, "UsageError", message);
-            return 2;
-        }
-        catch (Exception ex)
-        {
-            return HandleException(format, ex);
-        }
-        finally
-        {
-            Console.CancelKeyPress -= cancelHandler;
-            cts.Dispose();
-        }
-    }
-
-    private static int HandleException(string format, Exception ex)
-    {
-        switch (ex)
-        {
-            case OperationCanceledException:
-                OutputFormatter.WriteError(format, "OperationCanceledException", "Operation was canceled.");
-                return 130;
-            case AuthenticationRequiredException authenticationRequired:
-                OutputFormatter.WriteError(format, nameof(AuthenticationRequiredException),
-                    authenticationRequired.Message);
-                return 3;
-            case AuthenticationExpiredException authenticationExpired:
-                OutputFormatter.WriteError(format, nameof(AuthenticationExpiredException),
-                    authenticationExpired.Message);
-                return 3;
-            case PermissionDeniedException permissionDenied:
-                OutputFormatter.WriteError(format, nameof(PermissionDeniedException), permissionDenied.Message);
-                return 3;
-            case ResourceNotFoundException notFound:
-                OutputFormatter.WriteError(format, nameof(ResourceNotFoundException), notFound.Message);
-                return 4;
-            case ResourceUnavailableException unavailable:
-                OutputFormatter.WriteError(format, nameof(ResourceUnavailableException), unavailable.Message);
-                return 4;
-            case CommentsUnavailableException commentsUnavailable:
-                OutputFormatter.WriteError(format, nameof(CommentsUnavailableException), commentsUnavailable.Message);
-                return 4;
-            case RateLimitedException rateLimited:
-                OutputFormatter.WriteError(format, nameof(RateLimitedException), rateLimited.Message);
-                return 5;
-            case YouTubeRequestException request:
-                OutputFormatter.WriteError(format, nameof(YouTubeRequestException), request.Message);
-                return 5;
-            case YouTubeProtocolException protocol:
-                OutputFormatter.WriteError(format, nameof(YouTubeProtocolException), protocol.Message);
-                return 5;
-            case HttpRequestException http:
-                OutputFormatter.WriteError(format, nameof(HttpRequestException), http.Message);
-                return 5;
-            case YouTubeException youtube:
-                OutputFormatter.WriteError(format, youtube.GetType().Name, youtube.Message);
-                return 5;
-            case ArgumentException argument:
-                OutputFormatter.WriteError(format, "UsageError", argument.Message);
+            if (result.Errors.Count != 0)
+            {
+                WriteError(result, "UsageError", string.Join("; ", result.Errors.Select(error => error.Message)));
                 return 2;
-            case FormatException formatException:
-                OutputFormatter.WriteError(format, "UsageError", formatException.Message);
-                return 2;
-            case InvalidOperationException invalidOperation:
-                OutputFormatter.WriteError(format, "UsageError", invalidOperation.Message);
-                return 2;
-            default:
-                OutputFormatter.WriteError(format, ex.GetType().Name, ex.Message);
-                return 1;
+            }
+
+            // System.CommandLine supplies the cancellation token for Ctrl+C and process termination.
+            return await result.InvokeAsync(new InvocationConfiguration { EnableDefaultExceptionHandler = false });
         }
+        catch (Exception error)
+        {
+            var (code, type, message) = error switch
+            {
+                OperationCanceledException => (130, nameof(OperationCanceledException), "Operation was canceled."),
+                AuthenticationRequiredException or AuthenticationExpiredException or PermissionDeniedException
+                    => (3, error.GetType().Name, error.Message),
+                ResourceNotFoundException or ResourceUnavailableException or CommentsUnavailableException
+                    => (4, error.GetType().Name, error.Message),
+                YouTubeException or HttpRequestException => (5, error.GetType().Name, error.Message),
+                ArgumentException or FormatException => (2, "UsageError", error.Message),
+                _ => (1, error.GetType().Name, error.Message)
+            };
+            WriteError(result, type, message);
+            return code;
+        }
+
+        void WriteError(ParseResult parseResult, string type, string message) =>
+            OutputFormatter.WriteError(definitions.GetErrorFormat(parseResult), type, message);
     }
 
-    private static string GetFormatEarly(string[] args)
+    private static RootCommand BuildRoot(OptionDefinitions definitions)
     {
-        for (var i = 0; i < args.Length; i++)
-        {
-            if (string.Equals(args[i], "--format", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
-                return args[i + 1].ToLowerInvariant();
-            if (args[i].StartsWith("--format=", StringComparison.OrdinalIgnoreCase))
-                return args[i][9..].ToLowerInvariant();
-        }
+        var root = new RootCommand("Browse YouTube and manage your account from the terminal.");
+        definitions.AddToCommand(root);
+        root.Subcommands.Add(VideoCommands.Build(definitions));
+        root.Subcommands.Add(ChannelCommands.Build(definitions));
+        root.Subcommands.Add(PlaylistCommands.Build(definitions));
+        root.Subcommands.Add(SearchCommands.Build(definitions));
+        root.Subcommands.Add(AccountCommands.Build(definitions));
+        root.Subcommands.Add(ConfigCommands.Build(definitions));
 
-        return "json";
-    }
-
-    private static async Task<int> ExecuteActionAsync(string format, Func<Task<int>> action)
-    {
-        try
-        {
-            return await action();
-        }
-        catch (Exception ex)
-        {
-            return HandleException(format, ex);
-        }
-    }
-
-    private static RootCommand BuildCommandTree(OptionDefinitions defs, CancellationToken rootCt)
-    {
-        var root = new RootCommand("YouTube API CLI - Native-AOT command-line frontend for YouTube data.");
-        defs.AddToCommand(root);
-
-        // 1. video
-        root.Subcommands.Add(BuildVideoCommand(defs, rootCt));
-
-        // 2. search
-        root.Subcommands.Add(BuildSearchCommand(defs, rootCt));
-
-        // 3. suggestions
-        root.Subcommands.Add(BuildSuggestionsCommand(defs, rootCt));
-
-        // 4. channel
-        root.Subcommands.Add(BuildChannelCommand(defs, rootCt));
-
-        // 5. playlist
-        root.Subcommands.Add(BuildPlaylistCommand(defs, rootCt));
-
-        // 6. comments
-        root.Subcommands.Add(BuildCommentsCommand(defs, rootCt));
-
-        // 7. feed
-        root.Subcommands.Add(BuildFeedCommand(defs, rootCt));
-
-        // 8. account
-        root.Subcommands.Add(BuildAccountCommand(defs, rootCt));
-
-        // 9. rating
-        root.Subcommands.Add(BuildRatingCommand(defs, rootCt));
-
-        // 10. history
-        root.Subcommands.Add(BuildHistoryCommand(defs, rootCt));
-
+        var help = new HelpAction();
+        UseHelpForGroups(root);
         return root;
-    }
 
-    private static YouTubeClient CreateClient(GlobalOptions options)
-    {
-        YouTubeCookieAuthentication? auth = null;
-        if (!string.IsNullOrWhiteSpace(options.CookiesPath))
+        void UseHelpForGroups(Command group)
         {
-            if (!File.Exists(options.CookiesPath))
-                throw new ArgumentException($"Cookie file not found: {options.CookiesPath}");
+            if (group.Subcommands.Count == 0)
+                return;
 
-            using var stream = File.OpenRead(options.CookiesPath);
-            auth = YouTubeCookieAuthentication.FromNetscape(stream);
+            if (group.Action is null)
+                group.SetAction(help.Invoke);
+
+            foreach (var child in group.Subcommands)
+                UseHelpForGroups(child);
         }
-
-        var clientOptions = new YouTubeClientOptions
-        {
-            Language = options.Language,
-            Region = options.Region,
-            Authentication = auth,
-            InnerTube = new InnerTubeOptions
-            {
-                VisitorData = options.VisitorData,
-                RolloutToken = options.RolloutToken,
-                ProofOfOriginToken = options.ProofOfOriginToken,
-                AuthUser = options.AuthUser,
-                PageId = options.PageId
-            }
-        };
-
-        return new YouTubeClient(clientOptions);
-    }
-
-    private static void ValidateOptions(GlobalOptions options, bool isCollection)
-    {
-        if (options is { All: true, HasExplicitPages: true })
-            throw new ArgumentException("--all and --pages are mutually exclusive.");
-
-        if (options.Pages <= 0) throw new ArgumentException("--pages must be a positive integer.");
-
-        if (!string.Equals(options.Format, "json", StringComparison.OrdinalIgnoreCase) &&
-            !string.Equals(options.Format, "ndjson", StringComparison.OrdinalIgnoreCase) &&
-            !string.Equals(options.Format, "table", StringComparison.OrdinalIgnoreCase))
-            throw new ArgumentException($"Invalid format '{options.Format}'. Valid formats are json, ndjson, table.");
-
-        if (isCollection) return;
-        if (options.HasExplicitContinuation)
-            throw new ArgumentException("--continuation is only supported for collection commands.");
-
-        if (options.All || options.HasExplicitPages)
-            throw new ArgumentException(
-                "Pagination options (--pages, --all) are only supported for collection commands.");
     }
 }

@@ -1,6 +1,7 @@
 using System.Text.Json.Serialization;
 using YoutubeAPI.Models.Enums;
 using YoutubeAPI.Models.ValueTypes;
+using YoutubeAPI.Models.Videos;
 
 namespace YoutubeAPI.Cli.Models;
 
@@ -94,3 +95,11 @@ public sealed record RatingGetResult(
     [property: JsonPropertyName("videoId")]
     VideoId VideoId,
     [property: JsonPropertyName("rating")] VideoRating Rating);
+
+public sealed record VideoProgressResult(
+    VideoId VideoId,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] VideoPlaybackProgress? Progress);
+
+public sealed record CommentActionResult(string Action, CommentId CommentId);
+
+public sealed record TranslateResult(CommentId CommentId, string Text);

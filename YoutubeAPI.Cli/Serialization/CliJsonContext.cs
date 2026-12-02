@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using YoutubeAPI.Cli.Configuration;
 using YoutubeAPI.Cli.Converters;
 using YoutubeAPI.Cli.Models;
 using YoutubeAPI.Models.Account;
@@ -10,6 +11,7 @@ using YoutubeAPI.Models.Enums;
 using YoutubeAPI.Models.Feeds;
 using YoutubeAPI.Models.Playlists;
 using YoutubeAPI.Models.Search;
+using YoutubeAPI.Models.Streams;
 using YoutubeAPI.Models.Videos;
 
 namespace YoutubeAPI.Cli.Serialization;
@@ -83,4 +85,14 @@ namespace YoutubeAPI.Cli.Serialization;
 [JsonSerializable(typeof(HistoryActionResult))]
 [JsonSerializable(typeof(RatingActionResult))]
 [JsonSerializable(typeof(RatingGetResult))]
+[JsonSerializable(typeof(StreamManifest))]
+[JsonSerializable(typeof(MuxedStreamInfo))]
+[JsonSerializable(typeof(VideoStreamInfo))]
+[JsonSerializable(typeof(AudioStreamInfo))]
+[JsonSerializable(typeof(ClosedCaptionTrack))]
+[JsonSerializable(typeof(VideoPlaybackProgress))]
+[JsonSerializable(typeof(VideoProgressResult))]
+[JsonSerializable(typeof(CliConfig))]
+[JsonSerializable(typeof(CommentActionResult))]
+[JsonSerializable(typeof(TranslateResult))]
 public sealed partial class CliJsonContext : JsonSerializerContext;
