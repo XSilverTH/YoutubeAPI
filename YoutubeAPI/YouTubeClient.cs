@@ -1,4 +1,5 @@
 using YoutubeAPI.Clients;
+using YoutubeAPI.Downloads;
 using YoutubeAPI.Infrastructure;
 
 namespace YoutubeAPI;
@@ -13,6 +14,7 @@ public interface IYouTubeClient : IDisposable
     IPlaylistsClient Playlists { get; }
     ISearchClient Search { get; }
     IAccountClient Account { get; }
+    IDownloadsClient Downloads { get; }
 }
 
 /// <summary>
@@ -64,6 +66,7 @@ public sealed class YouTubeClient : IYouTubeClient
         Channels = new YouTubeChannelsClient(channelsHandler, accountHandler);
         Playlists = new YouTubePlaylistsClient(playlistsHandler);
         Account = new YouTubeAccountClient(accountHandler, feedsHandler);
+        Downloads = new YouTubeDownloadsClient(this, _session);
     }
 
     /// <summary>
@@ -90,6 +93,9 @@ public sealed class YouTubeClient : IYouTubeClient
     ///     Gets the account management operations client.
     /// </summary>
     public IAccountClient Account { get; }
+
+    /// <summary>Gets the video and playlist download operations client.</summary>
+    public IDownloadsClient Downloads { get; }
 
 
     internal void ThrowIfDisposed()

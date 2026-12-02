@@ -1,0 +1,175 @@
+using System.Net;
+using YoutubeAPI.Downloads;
+using YoutubeAPI.Models.Channels;
+using YoutubeAPI.Models.Common;
+using YoutubeAPI.Models.Enums;
+using YoutubeAPI.Models.Streams;
+using YoutubeAPI.Models.ValueTypes;
+using YoutubeAPI.Models.Videos;
+using Xunit;
+
+namespace YoutubeAPI.Tests.Downloads;
+
+public sealed class DownloadPipelineTests
+{
+    [Fact]
+    public async Task DownloadsMuxedBytesAndRenamesActiveOrExistingOutput()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "youtubeapi-download-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var id = VideoId.Parse("abcdefghijk");
+            var stream = new MuxedStreamInfo(18, "https://media.test/video", "mp4", "video/mp4", 1000, 4, "avc1,mp4a",
+                640, 360, 30, "360p", "avc1", "mp4a.40.2", 44100, 2, "AUDIO_QUALITY_LOW");
+            var manifest = new StreamManifest([stream], [], [], []);
+            var video = new Video(id, "safe title", new ChannelSummary(ChannelId.Parse("UCabcdefghijabcdefghijab"), "channel", null,
+                new Uri("https://youtube.test/channel"), [], false, null), TimeSpan.FromSeconds(1), new Uri("https://youtube.test/watch?v=abcdefghijk"),
+                [], null, null, false, new VideoStatistics(null, null, null), "", [], null, LiveBroadcastState.None);
+            var locked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var client = new HttpClient(new FakeHandler(locked, release.Task));
+            var pipeline = new DownloadPipeline(client, (_, _) => Task.FromResult(video), (_, _) => Task.FromResult(manifest), TimeProvider.System);
+            var options = new DownloadOptions { OutputTemplate = Path.Combine(directory, "%(id)s.%(ext)s"), PreferMuxed = true };
+
+            var pending = Run(pipeline, id, options);
+            DownloadResult second;
+            try
+            {
+                await locked.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                second = await Run(pipeline, id, options).WaitAsync(TimeSpan.FromSeconds(5));
+            }
+            finally { release.TrySetResult(); }
+            var first = await pending.WaitAsync(TimeSpan.FromSeconds(5));
+            var third = await Run(pipeline, id, options).WaitAsync(TimeSpan.FromSeconds(5));
+
+            Assert.Equal(new byte[] { 1, 2, 3, 4 }, await File.ReadAllBytesAsync(first.Path));
+            Assert.NotEqual(first.Path, second.Path);
+            Assert.True(File.Exists(second.Path));
+            Assert.NotEqual(second.Path, third.Path);
+            Assert.NotEqual(first.Path, third.Path);
+            Assert.Empty(first.Sidecars);
+            Assert.Empty(Directory.GetFiles(directory, "*.part*"));
+        }
+        finally { Directory.Delete(directory, true); }
+    }
+
+    [Fact]
+    public async Task NewPipelineResumesCancelledJobFromPersistedPrefix()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "youtubeapi-download-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var id = VideoId.Parse("abcdefghijk");
+            var stream = new MuxedStreamInfo(18, "https://media.test/video", "mp4", "video/mp4", 1000, 4, "avc1,mp4a",
+                640, 360, 30, "360p", "avc1", "mp4a.40.2", 44100, 2, "AUDIO_QUALITY_LOW");
+            var manifest = new StreamManifest([stream], [], [], []);
+            var video = new Video(id, "safe title", new ChannelSummary(ChannelId.Parse("UCabcdefghijabcdefghijab"), "channel", null,
+                new Uri("https://youtube.test/channel"), [], false, null), TimeSpan.FromSeconds(1), new Uri("https://youtube.test/watch?v=abcdefghijk"),
+                [], null, null, false, new VideoStatistics(null, null, null), "", [], null, LiveBroadcastState.None);
+            var options = new DownloadOptions { OutputTemplate = Path.Combine(directory, "%(id)s.%(ext)s"), PreferMuxed = true };
+            var output = Path.Combine(directory, "abcdefghijk.mp4");
+            var partial = output + ".0.part";
+            var firstChunk = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using (var client = new HttpClient(new PrefixThenWaitHandler(firstChunk)))
+            {
+                var firstPipeline = new DownloadPipeline(client, (_, _) => Task.FromResult(video), (_, _) => Task.FromResult(manifest), TimeProvider.System);
+                var job = new DownloadJob(id, (current, token) => firstPipeline.RunAsync(current, options, token));
+                await job.StartAsync();
+                await firstChunk.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                await job.PauseAsync().WaitAsync(TimeSpan.FromSeconds(5));
+                await job.CancelAsync();
+            }
+
+            Assert.Equal(new byte[] { 1, 2 }, await File.ReadAllBytesAsync(partial));
+            Assert.True(File.Exists(output + ".part.json"));
+            using (var client = new HttpClient(new ResumeHandler()))
+            {
+                var secondPipeline = new DownloadPipeline(client, (_, _) => Task.FromResult(video), (_, _) => Task.FromResult(manifest), TimeProvider.System);
+                var result = await Run(secondPipeline, id, options);
+                Assert.Equal(output, result.Path);
+            }
+            Assert.Equal(new byte[] { 1, 2, 3, 4 }, await File.ReadAllBytesAsync(output));
+            Assert.False(File.Exists(output + ".part.json"));
+            Assert.Empty(Directory.GetFiles(directory, "*.part*"));
+        }
+        finally { Directory.Delete(directory, true); }
+    }
+
+    private sealed class PrefixThenWaitHandler(TaskCompletionSource firstChunk) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new PrefixThenWaitStream(firstChunk)) });
+    }
+
+    private sealed class PrefixThenWaitStream(TaskCompletionSource firstChunk) : Stream
+    {
+        private bool _sentPrefix;
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => 4;
+        public override long Position { get => _sentPrefix ? 2 : 0; set => throw new NotSupportedException(); }
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (!_sentPrefix)
+            {
+                _sentPrefix = true;
+                buffer.Span[0] = 1;
+                buffer.Span[1] = 2;
+                return 2;
+            }
+            firstChunk.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return 0;
+        }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override void Flush() => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
+    private sealed class ResumeHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Assert.Equal("bytes=2-", request.Headers.Range?.ToString());
+            var response = new HttpResponseMessage(HttpStatusCode.PartialContent) { Content = new ByteArrayContent([3, 4]) };
+            response.Content.Headers.ContentRange = new System.Net.Http.Headers.ContentRangeHeaderValue(2, 3, 4);
+            return Task.FromResult(response);
+        }
+    }
+
+
+    [Fact]
+    public void OutputTemplateDoesNotAllowTitleTraversal()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "youtubeapi-download-" + Guid.NewGuid().ToString("N"));
+        var result = DownloadFiles.GetOutputPath(root, "%(title)s.%(ext)s", "../../outside", VideoId.Parse("abcdefghijk"), "mp4");
+        Assert.StartsWith(Path.GetFullPath(root) + Path.DirectorySeparatorChar, result, StringComparison.Ordinal);
+    }
+
+    private static async Task<DownloadResult> Run(DownloadPipeline pipeline, VideoId id, DownloadOptions options)
+    {
+        var job = new DownloadJob(id, (current, token) => pipeline.RunAsync(current, options, token));
+        await job.StartAsync();
+        return await job.Completion;
+    }
+
+    private sealed class FakeHandler(TaskCompletionSource locked, Task release) : HttpMessageHandler
+    {
+        private int _requests;
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (Interlocked.Increment(ref _requests) == 1)
+            {
+                locked.TrySetResult();
+                await release.WaitAsync(cancellationToken);
+            }
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([1, 2, 3, 4]) };
+        }
+    }
+}
