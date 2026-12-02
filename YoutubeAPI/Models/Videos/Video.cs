@@ -46,8 +46,11 @@ public sealed record Video(
     /// <summary>Gets the authenticated viewer's playback state, or <c>null</c>.</summary>
     public VideoPlaybackProgress? PlaybackProgress { get; init; }
 
-    /// <summary>Gets the playback tracking endpoints returned by the player response, or <c>null</c>.</summary>
-    public PlaybackTrackingInfo? PlaybackTracking { get; init; }
+[JsonIgnore]
+    internal ModelState<PlaybackTrackingInfo?> Tracking { get; init; }
+
+    public PlaybackTracker CreatePlaybackTracker() =>
+        Owner.RequireClient().Videos.CreatePlaybackTracker(this);
 
     public Task<Transcript> GetTranscriptAsync(TranscriptTrackId trackId, CancellationToken cancellationToken = default) =>
         Owner.RequireClient().Videos.GetTranscriptAsync(Id, trackId, cancellationToken);

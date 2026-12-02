@@ -10,6 +10,7 @@ namespace YoutubeAPI.Clients;
 public interface IVideosClient
 {
     ICommentsClient Comments { get; }
+    PlaybackTracker CreatePlaybackTracker(Video video);
     Task<Video> GetAsync(VideoId videoId, CancellationToken cancellationToken = default);
     Task<Video> GetAsync(string videoId, CancellationToken cancellationToken = default);
     Task<StreamManifest> GetStreamManifestAsync(VideoId videoId, CancellationToken cancellationToken = default);
@@ -33,12 +34,21 @@ public sealed class YouTubeVideosClient : IVideosClient
 {
     private readonly IYouTubeVideosHandler _handler;
     private readonly IYouTubeRatingsHandler _ratings;
+    private readonly InnerTubeSession _session;
 
-    internal YouTubeVideosClient(IYouTubeVideosHandler handler, IYouTubeRatingsHandler ratings, ICommentsClient comments)
+    internal YouTubeVideosClient(IYouTubeVideosHandler handler, IYouTubeRatingsHandler ratings, ICommentsClient comments, InnerTubeSession session)
     {
         _handler = handler;
         _ratings = ratings;
+        _session = session;
         Comments = comments;
+    }
+
+    public PlaybackTracker CreatePlaybackTracker(Video video)
+    {
+        ArgumentNullException.ThrowIfNull(video);
+        _session.ThrowIfDisposed();
+        return new PlaybackTracker(_session, video);
     }
 
     public ICommentsClient Comments { get; }

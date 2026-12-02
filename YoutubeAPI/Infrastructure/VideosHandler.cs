@@ -116,7 +116,7 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
                 liveState)
             {
                 PlaybackProgress = nextData?.PlaybackProgress,
-                PlaybackTracking = playerData?.PlaybackTracking
+                Tracking = new(playerData?.PlaybackTracking)
             };
 
             return ModelBinding.Attach(session.Owner, video);
@@ -849,18 +849,19 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
         if (root.TryGetProperty("playbackTracking", out var tracking) &&
             tracking.ValueKind == JsonValueKind.Object)
         {
-            var playbackUrl = TryGetTrackingUrl(tracking, "videostatsPlaybackUrl");
-            var watchtimeUrl = TryGetTrackingUrl(tracking, "videostatsWatchtimeUrl");
-            var delayplayUrl = TryGetTrackingUrl(tracking, "videostatsDelayplayUrl");
-            var atrUrl = TryGetTrackingUrl(tracking, "atrUrl");
+            var playbackUrl = TryGetTrackingUrl(tracking, "videostatsPlaybackUrl", "/api/stats/playback");
+            var watchtimeUrl = TryGetTrackingUrl(tracking, "videostatsWatchtimeUrl", "/api/stats/watchtime");
+            var delayplayUrl = TryGetTrackingUrl(tracking, "videostatsDelayplayUrl", "/api/stats/delayplay");
+            var atrUrl = TryGetTrackingUrl(tracking, "atrUrl", "/api/stats/atr");
+            var atrAfterSeconds = TryGetAtrAfterSeconds(tracking);
             if (playbackUrl != null || watchtimeUrl != null || delayplayUrl != null || atrUrl != null)
-                data.PlaybackTracking = new PlaybackTrackingInfo(playbackUrl, watchtimeUrl, delayplayUrl, atrUrl);
+                data.PlaybackTracking = new PlaybackTrackingInfo(playbackUrl, watchtimeUrl, delayplayUrl, atrUrl, atrAfterSeconds);
         }
 
         return data;
     }
 
-    private static Uri? TryGetTrackingUrl(JsonElement tracking, string propertyName)
+    private static Uri? TryGetTrackingUrl(JsonElement tracking, string propertyName, string expectedPath)
     {
         if (!tracking.TryGetProperty(propertyName, out var endpoint) ||
             endpoint.ValueKind != JsonValueKind.Object ||
@@ -869,10 +870,40 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
             return null;
 
         var raw = baseUrl.GetString();
-        return Uri.TryCreate(raw, UriKind.Absolute, out var uri) &&
-               uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
-            ? uri
-            : null;
+        if (!Uri.TryCreate(raw, UriKind.Absolute, out var uri) ||
+            !uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+            !uri.IsDefaultPort ||
+            !string.IsNullOrEmpty(uri.UserInfo) ||
+            uri.AbsolutePath != expectedPath)
+            return null;
+
+        return uri.Host is "s.youtube.com" or "www.youtube.com" or "youtube.com" ? uri : null;
+    }
+
+    private static double TryGetAtrAfterSeconds(JsonElement tracking)
+    {
+        if (!tracking.TryGetProperty("atrUrl", out var endpoint) ||
+            endpoint.ValueKind != JsonValueKind.Object ||
+            !endpoint.TryGetProperty("elapsedMediaTimeSeconds", out var elapsed))
+            return 5;
+
+        double seconds;
+        if (elapsed.ValueKind == JsonValueKind.Number)
+        {
+            if (!elapsed.TryGetDouble(out seconds))
+                return 5;
+        }
+        else if (elapsed.ValueKind == JsonValueKind.String)
+        {
+            if (!double.TryParse(elapsed.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out seconds))
+                return 5;
+        }
+        else
+        {
+            return 5;
+        }
+
+        return double.IsFinite(seconds) && seconds > 0 ? seconds : 5;
     }
 
     private sealed class PlayerVideoData

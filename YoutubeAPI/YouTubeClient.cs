@@ -47,7 +47,7 @@ public sealed class YouTubeClient : IDisposable
         var ratingsHandler = new RatingsHandler(_session);
 
         Videos = new YouTubeVideosClient(videosHandler, ratingsHandler,
-            new YouTubeCommentsClient(commentsHandler));
+            new YouTubeCommentsClient(commentsHandler), _session);
         Search = new YouTubeSearchClient(searchHandler, suggestionsHandler);
         Channels = new YouTubeChannelsClient(channelsHandler, accountHandler);
         Playlists = new YouTubePlaylistsClient(playlistsHandler);

@@ -415,7 +415,7 @@ public class SessionTests
     }
 
     [Fact]
-    public async Task VideoPlayerAndNextResponsesAreCoalescedAndExposePlaybackTrackingWithTtl()
+    public async Task VideoPlayerAndNextResponsesAreCoalescedAndCacheExpiresWithTtl()
     {
         var authentication = YouTubeCookieAuthentication.FromNetscape(
             ".youtube.com\tTRUE\t/\tTRUE\t2147483647\tSAPISID\ttest-sapisid\n");
@@ -439,11 +439,6 @@ public class SessionTests
         await Task.WhenAll(videoTask, progressTask, ratingTask, commentsTask);
 
         var video = await videoTask;
-        Assert.NotNull(video.PlaybackTracking);
-        Assert.Equal("https://s.youtube.com/api/stats/playback?ns=yt", video.PlaybackTracking.PlaybackUrl?.ToString());
-        Assert.Equal("https://s.youtube.com/api/stats/watchtime?ns=yt", video.PlaybackTracking.WatchtimeUrl?.ToString());
-        Assert.Equal("https://s.youtube.com/api/stats/delayplay?ns=yt", video.PlaybackTracking.DelayplayUrl?.ToString());
-        Assert.Null(video.PlaybackTracking.AtrUrl); // non-HTTPS rejected
         Assert.Equal(Models.Enums.VideoRating.Like, await ratingTask);
         Assert.Equal(1, handler.Count("player"));
         Assert.Equal(1, handler.Count("next"));
