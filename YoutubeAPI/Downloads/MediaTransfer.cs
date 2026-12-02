@@ -4,7 +4,7 @@ using YoutubeAPI.Models.Streams;
 
 namespace YoutubeAPI.Downloads;
 
-internal sealed class MediaTransfer(HttpClient http, TimeProvider clock)
+internal sealed class MediaTransfer(HttpClient http, TimeProvider clock, int rangeWindowBytes = 8 * 1024 * 1024)
 {
     public async Task DownloadAsync(
         string partPath,
@@ -21,11 +21,14 @@ internal sealed class MediaTransfer(HttpClient http, TimeProvider clock)
         ArgumentNullException.ThrowIfNull(manifest);
         ArgumentNullException.ThrowIfNull(resolve);
         ArgumentNullException.ThrowIfNull(progress);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(rangeWindowBytes);
         maxRetries = Math.Max(0, maxRetries);
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(partPath))!);
 
         var retries = 0;
         var refreshes = 0;
+        var expectedTotal = stream.ContentLength;
+        byte[]? buffer = null;
         while (true)
         {
             token.ThrowIfCancellationRequested();
@@ -33,10 +36,14 @@ internal sealed class MediaTransfer(HttpClient http, TimeProvider clock)
                 await Task.Delay(availableAt - clock.GetUtcNow(), clock, token).ConfigureAwait(false);
 
             var offset = File.Exists(partPath) ? new FileInfo(partPath).Length : 0;
-            var expectedTotal = stream.ContentLength;
             progress(offset, expectedTotal);
             if (expectedTotal is long total && offset == total)
                 return;
+            if (offset > expectedTotal)
+            {
+                File.Delete(partPath);
+                offset = 0;
+            }
 
             if (manifest.ExpiresAt is DateTimeOffset expiry && expiry <= clock.GetUtcNow())
             {
@@ -49,17 +56,19 @@ internal sealed class MediaTransfer(HttpClient http, TimeProvider clock)
 
             try
             {
-                if (await SendRequestAsync(partPath, stream, manifest, expectedTotal, offset, progress, token).ConfigureAwait(false))
+                long? requestedEnd = expectedTotal is long known && (offset > 0 || known > rangeWindowBytes)
+                    ? offset + Math.Min(known - offset, rangeWindowBytes) - 1
+                    : null;
+                var chunk = await SendRequestAsync(partPath, stream, manifest, expectedTotal, offset, requestedEnd,
+                    buffer ??= new byte[81920], progress, token).ConfigureAwait(false);
+                expectedTotal ??= chunk.Total;
+                if (chunk.Complete)
                     return;
             }
             catch (RefreshRequiredException) when (refreshes++ < maxRetries)
             {
                 manifest = await resolve(token).ConfigureAwait(false);
                 stream = FindStream(manifest, stream);
-                continue;
-            }
-            catch (TransientResponseException) when (retries++ < maxRetries)
-            {
                 continue;
             }
             catch (TaskCanceledException) when (!token.IsCancellationRequested && retries++ < maxRetries)
@@ -77,27 +86,27 @@ internal sealed class MediaTransfer(HttpClient http, TimeProvider clock)
         }
     }
 
-    private async Task<bool> SendRequestAsync(
+    private async Task<(bool Complete, long? Total)> SendRequestAsync(
         string partPath,
         IStreamInfo stream,
         StreamManifest manifest,
         long? expectedTotal,
         long offset,
+        long? requestedEnd,
+        byte[] buffer,
         Action<long, long?> progress,
         CancellationToken token)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, stream.Url);
         if (!string.IsNullOrEmpty(manifest.UserAgent))
             request.Headers.UserAgent.ParseAdd(manifest.UserAgent);
-        if (offset > 0)
-            request.Headers.Range = new RangeHeaderValue(offset, null);
+        if (offset > 0 || requestedEnd is not null)
+            request.Headers.Range = new RangeHeaderValue(offset, requestedEnd);
         request.Headers.AcceptEncoding.ParseAdd("identity");
 
         using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
         if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.Gone)
             throw new RefreshRequiredException();
-        if (IsTransient(response.StatusCode))
-            throw new TransientResponseException(response.StatusCode);
         if (response.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable)
         {
             var range = response.Content.Headers.ContentRange;
@@ -105,7 +114,7 @@ internal sealed class MediaTransfer(HttpClient http, TimeProvider clock)
                 expectedTotal == total && offset == total)
             {
                 progress(offset, total);
-                return true;
+                return (true, total);
             }
             throw new InvalidDataException("The server rejected a range that does not match the partial file.");
         }
@@ -121,7 +130,8 @@ internal sealed class MediaTransfer(HttpClient http, TimeProvider clock)
         if (partial)
         {
             if (rangeHeader is null || rangeHeader.Unit != "bytes" || rangeHeader.From != offset || rangeHeader.To is null ||
-                rangeHeader.Length is null || rangeHeader.To >= rangeHeader.Length)
+                rangeHeader.Length is null || rangeHeader.To >= rangeHeader.Length ||
+                (requestedEnd is long requested && rangeHeader.To > requested))
                 throw new InvalidDataException("The server returned an invalid Content-Range for the partial file.");
             if (expectedTotal is long known && rangeHeader.Length != known)
                 throw new InvalidDataException("The representation length changed while resuming the download.");
@@ -135,14 +145,13 @@ internal sealed class MediaTransfer(HttpClient http, TimeProvider clock)
         {
             if (response.Content.Headers.ContentLength is long responseLength && expectedTotal is long expected && responseLength != expected)
                 throw new InvalidDataException("The response length does not match the known representation length.");
-            totalLength = response.Content.Headers.ContentLength ?? stream.ContentLength;
+            totalLength = response.Content.Headers.ContentLength ?? expectedTotal;
         }
 
         var mode = segmentStart > 0 ? FileMode.Append : FileMode.Create;
         await using var output = new FileStream(partPath, mode, FileAccess.Write, FileShare.None, 81920,
             FileOptions.Asynchronous | FileOptions.SequentialScan);
         await using var input = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
-        var buffer = new byte[81920];
         var written = segmentStart;
         var limit = segmentEnd is long end ? end + 1 : totalLength;
         while (true)
@@ -150,7 +159,7 @@ internal sealed class MediaTransfer(HttpClient http, TimeProvider clock)
             var count = await input.ReadAsync(buffer, token).ConfigureAwait(false);
             if (count == 0)
                 break;
-            if (limit is long maxBytes && written + count > maxBytes)
+            if (limit is long maxBytes && (written > maxBytes || count > maxBytes - written))
             {
                 var allowed = (int)Math.Max(0, maxBytes - written);
                 if (allowed > 0)
@@ -173,36 +182,30 @@ internal sealed class MediaTransfer(HttpClient http, TimeProvider clock)
         {
             var expectedSegment = validEnd - segmentStart + 1;
             if (written - segmentStart != expectedSegment)
-            {
-                if (partial && written > segmentStart)
-                    return false;
                 throw new EndOfStreamException($"The downloaded segment is truncated ({written - segmentStart} of {expectedSegment} bytes).");
-            }
+            return (written == totalLength, totalLength);
         }
         if (totalLength is long expectedLength && written != expectedLength)
             throw new EndOfStreamException($"The downloaded representation is truncated ({written} of {expectedLength} bytes).");
-        return true;
+        return (true, totalLength);
     }
 
     private static IStreamInfo FindStream(StreamManifest manifest, IStreamInfo original)
     {
         var candidates = manifest.MuxedStreams.Cast<IStreamInfo>()
-            .Concat(manifest.VideoOnlyStreams)
-            .Concat(manifest.AudioOnlyStreams)
-            .Where(candidate => candidate.Itag == original.Itag);
+            .Concat(manifest.VideoOnlyStreams).Concat(manifest.AudioOnlyStreams)
+            .Where(candidate => candidate.Itag == original.Itag && candidate.GetType() == original.GetType());
         if (original is IAudioStreamInfo audio)
-            candidates = candidates.Where(candidate => candidate is IAudioStreamInfo candidateAudio &&
-                string.Equals(candidateAudio.AudioLanguage, audio.AudioLanguage, StringComparison.OrdinalIgnoreCase));
+            candidates = candidates.Where(candidate => candidate is IAudioStreamInfo match &&
+                string.Equals(match.AudioLanguage, audio.AudioLanguage, StringComparison.OrdinalIgnoreCase));
         if (original.ContentLength is long length)
             candidates = candidates.Where(candidate => candidate.ContentLength == length);
         return candidates.SingleOrDefault()
-            ?? throw new InvalidDataException($"Refreshed manifest does not contain the same representation as itag {original.Itag}.");
+            ?? throw new InvalidDataException($"The refreshed manifest no longer contains the same representation as itag {original.Itag}.");
     }
 
     private static bool IsTransient(HttpStatusCode statusCode) =>
         statusCode is HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests || (int)statusCode >= 500;
 
     private sealed class RefreshRequiredException : Exception;
-    private sealed class TransientResponseException(HttpStatusCode statusCode) : HttpRequestException(
-        $"Transient HTTP response: {(int)statusCode} ({statusCode}).", null, statusCode);
 }

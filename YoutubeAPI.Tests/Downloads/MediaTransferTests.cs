@@ -18,7 +18,7 @@ public sealed class MediaTransferTests
             var handler = new DelegateHandler(request =>
             {
                 Assert.Equal("test-agent", request.Headers.UserAgent.ToString());
-                Assert.Equal("bytes=2-", request.Headers.Range?.ToString());
+                Assert.Equal("bytes=2-3", request.Headers.Range?.ToString());
                 Assert.Contains(request.Headers.AcceptEncoding, value => value.Value.Equals("identity", StringComparison.OrdinalIgnoreCase));
                 var response = Response(HttpStatusCode.PartialContent, [3, 4]);
                 response.Content.Headers.ContentRange = new ContentRangeHeaderValue(2, 3, 4);
@@ -95,6 +95,96 @@ public sealed class MediaTransferTests
     }
 
     [Fact]
+    public async Task DownloadsThreeBoundedWindows()
+    {
+        var path = TemporaryPath();
+        try
+        {
+            var ranges = new List<string?>();
+            var handler = new DelegateHandler(request =>
+            {
+                ranges.Add(request.Headers.Range?.ToString());
+                var start = ranges.Count == 1 ? 0 : (ranges.Count - 1) * 2;
+                var response = Response(HttpStatusCode.PartialContent, Enumerable.Range(start + 1, 2).Select(i => (byte)i).ToArray());
+                response.Content.Headers.ContentRange = new ContentRangeHeaderValue(start, start + 1, 6);
+                return response;
+            });
+            await new MediaTransfer(new HttpClient(handler), TimeProvider.System, rangeWindowBytes: 2)
+                .DownloadAsync(path, SizedStream(6), Manifest(), _ => Task.FromResult(Manifest()), (_, _) => { }, 0, CancellationToken.None);
+            Assert.Equal(new byte[] { 1, 2, 3, 4, 5, 6 }, await File.ReadAllBytesAsync(path));
+            Assert.Collection(ranges, range => Assert.Equal("bytes=0-1", range),
+                range => Assert.Equal("bytes=2-3", range), range => Assert.Equal("bytes=4-5", range));
+        }
+        finally { Directory.Delete(Path.GetDirectoryName(path)!, recursive: true); }
+    }
+
+    [Fact]
+    public async Task RefreshesExpiredWindowAtSameOffsetAndKeepsUserAgent()
+    {
+        var path = TemporaryPath();
+        try
+        {
+            await File.WriteAllBytesAsync(path, [1, 2]);
+            var requests = new List<(string? Range, string Agent)>();
+            var calls = 0;
+            var handler = new DelegateHandler(request =>
+            {
+                requests.Add((request.Headers.Range?.ToString(), request.Headers.UserAgent.ToString()));
+                if (++calls == 1) return Response(HttpStatusCode.Forbidden, []);
+                var response = Response(HttpStatusCode.PartialContent, [3, 4]);
+                response.Content.Headers.ContentRange = new ContentRangeHeaderValue(2, 3, 4);
+                return response;
+            });
+            var resolveCalls = 0;
+            await new MediaTransfer(new HttpClient(handler), TimeProvider.System, rangeWindowBytes: 2)
+                .DownloadAsync(path, Stream(), Manifest(), _ => { resolveCalls++; return Task.FromResult(Manifest("refreshed-agent")); }, (_, _) => { }, 1, CancellationToken.None);
+            Assert.Equal(new byte[] { 1, 2, 3, 4 }, await File.ReadAllBytesAsync(path));
+            Assert.Equal(1, resolveCalls);
+            Assert.Collection(requests, request => Assert.Equal(("bytes=2-3", "test-agent"), request),
+                request => Assert.Equal(("bytes=2-3", "refreshed-agent"), request));
+        }
+        finally { Directory.Delete(Path.GetDirectoryName(path)!, recursive: true); }
+    }
+
+    [Fact]
+    public async Task RejectsPartialResponseThatExtendsRequestedWindow()
+    {
+        var path = TemporaryPath();
+        try
+        {
+            var handler = new DelegateHandler(_ =>
+            {
+                var response = Response(HttpStatusCode.PartialContent, [1, 2, 3]);
+                response.Content.Headers.ContentRange = new ContentRangeHeaderValue(0, 2, 4);
+                return response;
+            });
+            await Assert.ThrowsAsync<InvalidDataException>(() => new MediaTransfer(new HttpClient(handler), TimeProvider.System, rangeWindowBytes: 2)
+                .DownloadAsync(path, Stream(), Manifest(), _ => Task.FromResult(Manifest()), (_, _) => { }, 0, CancellationToken.None));
+            Assert.False(File.Exists(path));
+        }
+        finally { Directory.Delete(Path.GetDirectoryName(path)!, recursive: true); }
+    }
+
+    [Fact]
+    public async Task IgnoredRangeReplacesPrefixWithoutRequestingAnotherWindow()
+    {
+        var path = TemporaryPath();
+        try
+        {
+            await File.WriteAllBytesAsync(path, [9, 9]);
+            var calls = 0;
+            var handler = new DelegateHandler(_ => { calls++; return Response(HttpStatusCode.OK, [1, 2, 3, 4]); });
+            await new MediaTransfer(new HttpClient(handler), TimeProvider.System, rangeWindowBytes: 2)
+                .DownloadAsync(path, Stream(), Manifest(), _ => Task.FromResult(Manifest()), (_, _) => { }, 0, CancellationToken.None);
+            Assert.Equal(new byte[] { 1, 2, 3, 4 }, await File.ReadAllBytesAsync(path));
+            Assert.Equal(1, calls);
+        }
+        finally { Directory.Delete(Path.GetDirectoryName(path)!, recursive: true); }
+    }
+
+    private static VideoStreamInfo SizedStream(long length) => new(137, "https://example.test/media", "mp4", "video/mp4", 1, length, "avc1", 1, 1, 30, "1p", "avc1");
+
+    [Fact]
     public async Task CancellationPreservesPrefixForNextResume()
     {
         var path = TemporaryPath();
@@ -110,7 +200,7 @@ public sealed class MediaTransferTests
 
             var resumed = new DelegateHandler(request =>
             {
-                Assert.Equal("bytes=2-", request.Headers.Range?.ToString());
+                Assert.Equal("bytes=2-3", request.Headers.Range?.ToString());
                 var response = Response(HttpStatusCode.PartialContent, [3, 4]);
                 response.Content.Headers.ContentRange = new ContentRangeHeaderValue(2, 3, 4);
                 return response;

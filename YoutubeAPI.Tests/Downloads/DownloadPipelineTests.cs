@@ -82,6 +82,7 @@ public sealed class DownloadPipelineTests
                 await job.CancelAsync();
             }
 
+            Assert.Empty(Directory.GetFiles(directory, "*.download.lock"));
             Assert.Equal(new byte[] { 1, 2 }, await File.ReadAllBytesAsync(partial));
             Assert.True(File.Exists(output + ".part.json"));
             using (var client = new HttpClient(new ResumeHandler()))
@@ -93,6 +94,23 @@ public sealed class DownloadPipelineTests
             Assert.Equal(new byte[] { 1, 2, 3, 4 }, await File.ReadAllBytesAsync(output));
             Assert.False(File.Exists(output + ".part.json"));
             Assert.Empty(Directory.GetFiles(directory, "*.part*"));
+            Assert.Empty(Directory.GetFiles(directory, "*.download.lock"));
+
+            var cancelChunk = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var cleanupOptions = options with { KeepPartialOnInterruption = false, ConflictPolicy = DownloadConflictPolicy.Overwrite };
+            using (var client = new HttpClient(new PrefixThenWaitHandler(cancelChunk)))
+            {
+                var pipeline = new DownloadPipeline(client, (_, _) => Task.FromResult(video), (_, _) => Task.FromResult(manifest), TimeProvider.System);
+                var job = new DownloadJob(id, (current, token) => pipeline.RunAsync(current, cleanupOptions, token));
+                await job.StartAsync();
+                await cancelChunk.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                await job.CancelAsync();
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await job.Completion.WaitAsync(TimeSpan.FromSeconds(5)));
+            }
+            Assert.Equal(new byte[] { 1, 2, 3, 4 }, await File.ReadAllBytesAsync(output));
+            Assert.False(File.Exists(partial));
+            Assert.False(File.Exists(output + ".part.json"));
+            Assert.Empty(Directory.GetFiles(directory, "*.download.lock"));
         }
         finally { Directory.Delete(directory, true); }
     }
@@ -135,7 +153,7 @@ public sealed class DownloadPipelineTests
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
-            Assert.Equal("bytes=2-", request.Headers.Range?.ToString());
+            Assert.Equal("bytes=2-3", request.Headers.Range?.ToString());
             var response = new HttpResponseMessage(HttpStatusCode.PartialContent) { Content = new ByteArrayContent([3, 4]) };
             response.Content.Headers.ContentRange = new System.Net.Http.Headers.ContentRangeHeaderValue(2, 3, 4);
             return Task.FromResult(response);

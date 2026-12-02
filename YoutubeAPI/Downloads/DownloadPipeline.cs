@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using YoutubeAPI.Models.Streams;
 using YoutubeAPI.Models.ValueTypes;
 using YoutubeAPI.Models.Videos;
@@ -49,16 +51,19 @@ internal sealed class DownloadPipeline
         {
             var files = selection.Streams.Select((stream, index) => (stream, path: output + $".{index}.part")).ToArray();
             var metadataPath = output + ".part.json";
-            await PrepareResumeAsync(metadataPath, id, files, token).ConfigureAwait(false);
             var work = Path.Combine(Path.GetDirectoryName(output)!, "." + Path.GetFileName(output) + ".work-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(work);
             var artifacts = new List<string>();
             var published = new List<string>();
             try
             {
+                await PrepareResumeAsync(metadataPath, id, files, token).ConfigureAwait(false);
+                var lengths = files.Select(f => f.stream.ContentLength).ToArray();
+                long? AggregateTotal() => lengths.All(length => length is not null)
+                    ? lengths.Sum(length => length!.Value)
+                    : null;
+                long? total = AggregateTotal();
                 long completed = 0;
-                var totalKnown = files.All(f => f.stream.ContentLength is not null);
-                long? total = totalKnown ? files.Sum(f => f.stream.ContentLength!.Value) : null;
                 var transfer = new MediaTransfer(_http, _clock);
                 for (var fileIndex = 0; fileIndex < files.Length; fileIndex++)
                 {
@@ -73,13 +78,14 @@ internal sealed class DownloadPipeline
                             var rate = elapsed > 0 ? Math.Max(0, bytes - previousBytes) / elapsed : 0;
                             previousAt = now;
                             previousBytes = bytes;
-                            var aggregateTotal = totalKnown && reportedTotal is long currentTotal
-                                ? completed + currentTotal + files.Skip(fileIndex + 1).Sum(f => f.stream.ContentLength!.Value)
-                                : totalKnown ? total : null;
-                            Report(DownloadState.Downloading, completed + bytes, aggregateTotal, current.stream.Itag, rate);
+                            if (reportedTotal is long currentTotal) lengths[fileIndex] = currentTotal;
+                            Report(DownloadState.Downloading, completed + bytes, AggregateTotal(), current.stream.Itag, rate);
                         },
                         options.MaxRetries, token).ConfigureAwait(false);
-                    completed += File.Exists(current.path) ? new FileInfo(current.path).Length : 0;
+                    lengths[fileIndex] = File.Exists(current.path) ? new FileInfo(current.path).Length : 0;
+                    completed += lengths[fileIndex]!.Value;
+                    total = AggregateTotal();
+                    Report(DownloadState.Downloading, completed, total, current.stream.Itag);
                 }
                 var subtitleFiles = options.SubtitleLanguages is not null || options.EmbedSubtitles
                     ? await DownloadSubtitlesAsync(manifest, work, options.SubtitleLanguages ?? ["*"], token).ConfigureAwait(false)
@@ -93,6 +99,16 @@ internal sealed class DownloadPipeline
                 }
                 if (options.ConflictPolicy == DownloadConflictPolicy.Rename && File.Exists(output))
                     throw new IOException("The reserved output path was created by another process.");
+                string? tempOutput = null;
+                if (selection.NeedsFfmpeg)
+                {
+                    tempOutput = Path.Combine(work, "output" + Path.GetExtension(output));
+                    Report(DownloadState.Muxing, completed, total);
+                    await Ffmpeg.RunAsync(ffmpeg!, selection, files.Select(file => file.path).ToArray(),
+                        options.EmbedSubtitles ? subtitleFiles : Array.Empty<(string Path, string Language)>(),
+                        options.EmbedThumbnail ? thumbnail : null, tempOutput, options, token).ConfigureAwait(false);
+                }
+                token.ThrowIfCancellationRequested();
                 foreach (var artifact in artifacts)
                 {
                     var publish = artifact.EndsWith(".vtt", StringComparison.Ordinal) ? options.SubtitleLanguages is not null :
@@ -104,26 +120,16 @@ internal sealed class DownloadPipeline
                     File.Move(artifact, dest, options.ConflictPolicy == DownloadConflictPolicy.Overwrite);
                     published.Add(dest);
                 }
-                if (!selection.NeedsFfmpeg)
-                {
-                    token.ThrowIfCancellationRequested();
-                    Report(DownloadState.PostProcessing, completed, total);
-                    File.Move(files[0].path, output, options.ConflictPolicy == DownloadConflictPolicy.Overwrite);
-                }
-                else
-                {
-                    var tempOutput = Path.Combine(work, "output" + Path.GetExtension(output));
-                    Report(DownloadState.Muxing, completed, total);
-                    await Ffmpeg.RunAsync(ffmpeg!, selection, files.Select(file => file.path).ToArray(),
-                        options.EmbedSubtitles ? subtitleFiles : Array.Empty<(string Path, string Language)>(),
-                        options.EmbedThumbnail ? thumbnail : null, tempOutput, options, token).ConfigureAwait(false);
-                    token.ThrowIfCancellationRequested();
-                    Report(DownloadState.PostProcessing, completed, total);
-                    File.Move(tempOutput, output, options.ConflictPolicy == DownloadConflictPolicy.Overwrite);
-                }
+                Report(DownloadState.PostProcessing, completed, total);
+                File.Move(tempOutput ?? files[0].path, output, options.ConflictPolicy == DownloadConflictPolicy.Overwrite);
                 foreach (var file in files) if (File.Exists(file.path)) File.Delete(file.path);
                 if (File.Exists(metadataPath)) File.Delete(metadataPath);
                 return new DownloadResult(id, output, false, published);
+            }
+            catch (OperationCanceledException) when (!options.KeepPartialOnInterruption && token.IsCancellationRequested)
+            {
+                DeleteParts(files, metadataPath);
+                throw;
             }
             finally
             {
@@ -208,7 +214,17 @@ internal sealed class DownloadPipeline
                 if (policy == DownloadConflictPolicy.Skip) return (candidate, null, true);
                 if (policy == DownloadConflictPolicy.Rename) continue;
             }
-            var lockPath = Path.Combine(directory, "." + Path.GetFileName(candidate) + ".download.lock");
+            // Keep the sentinel in a private per-user temp directory: deleting an opened lock file
+            // can split cross-process reservations on Unix because another process can recreate it.
+            var localData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            if (string.IsNullOrWhiteSpace(localData)) throw new IOException("The per-user application data directory is unavailable.");
+            var lockRoot = Path.Combine(localData, "YoutubeAPI", "download-locks");
+            Directory.CreateDirectory(lockRoot);
+            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(lockRoot, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            var lockIdentity = Path.GetFullPath(candidate);
+            if (OperatingSystem.IsWindows()) lockIdentity = lockIdentity.ToUpperInvariant();
+            var lockKey = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(lockIdentity)));
+            var lockPath = Path.Combine(lockRoot, lockKey + ".lock");
             try
             {
                 var reservation = new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);

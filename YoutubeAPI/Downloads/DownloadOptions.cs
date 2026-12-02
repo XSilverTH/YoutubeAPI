@@ -32,6 +32,7 @@ public sealed record DownloadOptions
     public bool EmbedSubtitles { get; init; }
     public bool EmbedThumbnail { get; init; }
     public int MaxRetries { get; init; } = 2;
+    public bool KeepPartialOnInterruption { get; init; } = true;
 }
 
 public enum DownloadState
