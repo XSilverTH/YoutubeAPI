@@ -62,15 +62,14 @@ internal sealed class DownloadPipeline
                 long? AggregateTotal() => lengths.All(length => length is not null)
                     ? lengths.Sum(length => length!.Value)
                     : null;
-                long? total = AggregateTotal();
-                long completed = 0;
                 var transfer = new MediaTransfer(_http, _clock);
-                for (var fileIndex = 0; fileIndex < files.Length; fileIndex++)
+                if (files.Length == 1)
                 {
-                    var current = files[fileIndex];
+                    var file = files[0];
                     var previousAt = _clock.GetTimestamp();
                     var previousBytes = 0L;
-                    await transfer.DownloadAsync(current.path, current.stream, manifest, cancellationToken => _getManifest(id, cancellationToken),
+                    await transfer.DownloadAsync(file.path, file.stream, manifest,
+                        cancellationToken => _getManifest(id, cancellationToken),
                         (bytes, reportedTotal) =>
                         {
                             var now = _clock.GetTimestamp();
@@ -78,15 +77,88 @@ internal sealed class DownloadPipeline
                             var rate = elapsed > 0 ? Math.Max(0, bytes - previousBytes) / elapsed : 0;
                             previousAt = now;
                             previousBytes = bytes;
-                            if (reportedTotal is long currentTotal) lengths[fileIndex] = currentTotal;
-                            Report(DownloadState.Downloading, completed + bytes, AggregateTotal(), current.stream.Itag, rate);
-                        },
-                        options.MaxRetries, token).ConfigureAwait(false);
-                    lengths[fileIndex] = File.Exists(current.path) ? new FileInfo(current.path).Length : 0;
-                    completed += lengths[fileIndex]!.Value;
-                    total = AggregateTotal();
-                    Report(DownloadState.Downloading, completed, total, current.stream.Itag);
+                            if (reportedTotal is long currentTotal) lengths[0] = currentTotal;
+                            Report(DownloadState.Downloading, bytes, AggregateTotal(), file.stream.Itag, rate);
+                        }, options.MaxRetries, token).ConfigureAwait(false);
+                    lengths[0] = File.Exists(file.path) ? new FileInfo(file.path).Length : 0;
                 }
+                else
+                {
+                    var sync = new object();
+                    var currentBytes = new long[files.Length];
+                    var rates = new double[files.Length];
+                    var finished = new bool[files.Length];
+                    var lastAt = files.Select(_ => _clock.GetTimestamp()).ToArray();
+                    var lastBytes = new long[files.Length];
+                    var activeItag = (int?)null;
+                    Exception? firstFailure = null;
+                    var failureSync = new object();
+                    using var siblings = CancellationTokenSource.CreateLinkedTokenSource(token);
+                    async Task DownloadOne(int index)
+                    {
+                        var current = files[index];
+                        try
+                        {
+                            await transfer.DownloadAsync(current.path, current.stream, manifest,
+                                cancellationToken => _getManifest(id, cancellationToken),
+                                (bytes, reportedTotal) =>
+                                {
+                                    lock (sync)
+                                    {
+                                        var now = _clock.GetTimestamp();
+                                        var elapsed = _clock.GetElapsedTime(lastAt[index], now).TotalSeconds;
+                                        if (bytes > lastBytes[index])
+                                        {
+                                            activeItag = current.stream.Itag;
+                                            rates[index] = elapsed > 0 ? (bytes - lastBytes[index]) / elapsed : 0;
+                                        }
+                                        lastAt[index] = now;
+                                        lastBytes[index] = bytes;
+                                        currentBytes[index] = bytes;
+                                        if (reportedTotal is long currentTotal) lengths[index] = currentTotal;
+                                        var sum = 0L;
+                                        for (var i = 0; i < currentBytes.Length; i++) sum += currentBytes[i];
+                                        Report(DownloadState.Downloading, sum, AggregateTotal(), activeItag, rates.Sum());
+                                    }
+                                }, options.MaxRetries, siblings.Token).ConfigureAwait(false);
+                            lock (sync)
+                            {
+                                lengths[index] = File.Exists(current.path) ? new FileInfo(current.path).Length : 0;
+                                currentBytes[index] = lengths[index]!.Value;
+                                finished[index] = true;
+                                rates[index] = 0;
+                                if (activeItag == current.stream.Itag)
+                                {
+                                    activeItag = null;
+                                    for (var i = 0; i < finished.Length; i++)
+                                    {
+                                        if (finished[i]) continue;
+                                        activeItag = files[i].stream.Itag;
+                                        break;
+                                    }
+                                }
+                                Report(DownloadState.Downloading, currentBytes.Sum(), AggregateTotal(), activeItag, rates.Sum());
+                            }
+                        }
+                        catch (Exception exception)
+                        {
+                            lock (failureSync) firstFailure ??= exception;
+                            await siblings.CancelAsync().ConfigureAwait(false);
+                            throw;
+                        }
+                    }
+                    var downloads = files.Select((_, index) => DownloadOne(index)).ToArray();
+                    try { await Task.WhenAll(downloads).ConfigureAwait(false); }
+                    catch
+                    {
+                        if (firstFailure is not null)
+                            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(firstFailure).Throw();
+                        throw;
+                    }
+                }
+                var completed = lengths.Sum(length => length.GetValueOrDefault());
+                var total = completed;
+                Report(DownloadState.Downloading, completed, total);
                 var subtitleFiles = options.SubtitleLanguages is not null || options.EmbedSubtitles
                     ? await DownloadSubtitlesAsync(manifest, work, options.SubtitleLanguages ?? ["*"], token).ConfigureAwait(false)
                     : Array.Empty<(string Path, string Language)>();
