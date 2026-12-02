@@ -101,15 +101,17 @@ internal sealed partial class InnerTubeSession : IDisposable
     {
         Options = options ?? new YouTubeClientOptions();
         _acceptLanguageHeader = $"{Options.Language}-{Options.Region},{Options.Language};q=0.9";
-        _authUserHeader = Options.AuthUser != 0 ? Options.AuthUser.ToString(CultureInfo.InvariantCulture) : null;
+        var authUser = Options.InnerTube?.AuthUser ?? 0;
+        _authUserHeader = authUser != 0 ? authUser.ToString(CultureInfo.InvariantCulture) : null;
         _cachedSapisid = Options.Authentication?.GetSapisidOrSecure();
         _hasPathRestrictedCookies = HasPathRestrictedCookies(Options.Authentication);
+        var innerTubeOptions = Options.InnerTube;
         _bootstrapKey = new BootstrapCacheKey(
             Options.Language,
             Options.Region,
-            Options.VisitorData ?? string.Empty,
-            Options.AuthUser,
-            Options.PageId ?? string.Empty,
+            innerTubeOptions?.VisitorData ?? string.Empty,
+            innerTubeOptions?.AuthUser ?? 0,
+            innerTubeOptions?.PageId ?? string.Empty,
             Options.Authentication?.AuthIdentityHash ?? "anon");
 
         if (httpClient != null)
@@ -342,7 +344,7 @@ internal sealed partial class InnerTubeSession : IDisposable
         using var response = await HttpClient
             .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
-            return (new BootstrapInfo(DefaultApiKey, DefaultClientVersion, Options.VisitorData), false);
+            return (new BootstrapInfo(DefaultApiKey, DefaultClientVersion, Options.InnerTube?.VisitorData), false);
 
         var html = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
         var apiKeyMatch = ApiKeyRegex().Match(html);
@@ -356,7 +358,7 @@ internal sealed partial class InnerTubeSession : IDisposable
             : DefaultClientVersion;
 
         var visitorMatch = VisitorDataRegex().Match(html);
-        var visitorData = Options.VisitorData;
+        var visitorData = Options.InnerTube?.VisitorData;
         if (string.IsNullOrEmpty(visitorData) && visitorMatch.Success)
             visitorData = visitorMatch.Groups[1].Success
                 ? visitorMatch.Groups[1].Value
@@ -917,8 +919,8 @@ internal sealed partial class InnerTubeSession : IDisposable
         if (_authUserHeader != null)
             request.Headers.TryAddWithoutValidation("X-Goog-AuthUser", _authUserHeader);
 
-        if (!string.IsNullOrEmpty(Options.PageId))
-            request.Headers.TryAddWithoutValidation("X-Goog-PageId", Options.PageId);
+        if (!string.IsNullOrEmpty(Options.InnerTube?.PageId))
+            request.Headers.TryAddWithoutValidation("X-Goog-PageId", Options.InnerTube.PageId);
 
         request.Headers.TryAddWithoutValidation("X-Origin", BaseYouTubeUrl);
 
@@ -979,8 +981,8 @@ internal sealed partial class InnerTubeSession : IDisposable
 
         if (!string.IsNullOrEmpty(bootstrap.VisitorData)) writer.WriteString("visitorData", bootstrap.VisitorData);
 
-        if (ctx.UsesWebPlayerJs && !string.IsNullOrEmpty(Options.RolloutToken))
-            writer.WriteString("rolloutToken", Options.RolloutToken);
+        if (ctx.UsesWebPlayerJs && !string.IsNullOrEmpty(Options.InnerTube?.RolloutToken))
+            writer.WriteString("rolloutToken", Options.InnerTube.RolloutToken);
 
         if (!ctx.SupportsWebAuth || ctx != InnerTubeClientContext.Web)
         {
@@ -994,10 +996,10 @@ internal sealed partial class InnerTubeSession : IDisposable
 
         writer.WriteNumber("timeZoneUtcOffsetMinutes", 0);
 
-        if (ctx.SupportsWebAuth && !string.IsNullOrEmpty(Options.ProofOfOriginToken))
+        if (ctx.SupportsWebAuth && !string.IsNullOrEmpty(Options.InnerTube?.ProofOfOriginToken))
         {
             writer.WriteStartObject("serviceIntegrityDimensions");
-            writer.WriteString("poToken", Options.ProofOfOriginToken);
+            writer.WriteString("poToken", Options.InnerTube.ProofOfOriginToken);
             writer.WriteEndObject();
         }
 

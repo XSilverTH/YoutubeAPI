@@ -51,7 +51,11 @@ public class SessionTests
             $".youtube.com\tTRUE\t/\tTRUE\t2147483647\tSAPISID\t{secret}\n");
         using var httpClient = new HttpClient(new SignedOutAccountMenuHandler(secret));
         using var session = new InnerTubeSession(
-            new YouTubeClientOptions { Authentication = authentication, AuthUser = 2, PageId = "private-page" },
+            new YouTubeClientOptions
+            {
+                Authentication = authentication,
+                InnerTube = new InnerTubeOptions { AuthUser = 2, PageId = "private-page" }
+            },
             httpClient);
 
         var exception = await Assert.ThrowsAsync<AuthenticationExpiredException>(() =>

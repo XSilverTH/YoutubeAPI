@@ -346,7 +346,7 @@ public class VideoStreamExtractionTests
             new YouTubeClientOptions
             {
                 Authentication = auth,
-                ProofOfOriginToken = "test-po-token"
+                InnerTube = new InnerTubeOptions { ProofOfOriginToken = "test-po-token" }
             },
             httpClient);
         var client = new YouTubeVideosClient(new VideosHandler(session));

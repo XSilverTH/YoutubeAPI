@@ -51,7 +51,7 @@ internal static partial class StreamManifestExtractor
     {
         var isAuthenticated = session.Options.Authentication != null;
         var clients = isAuthenticated
-            ? !string.IsNullOrEmpty(session.Options.ProofOfOriginToken)
+            ? !string.IsNullOrEmpty(session.Options.InnerTube?.ProofOfOriginToken)
                 ? AuthenticatedWithPoTokenClientOrder
                 : AuthenticatedClientOrder
             : AnonymousClientOrder;

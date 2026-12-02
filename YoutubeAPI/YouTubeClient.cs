@@ -16,8 +16,24 @@ public sealed class YouTubeClient : IDisposable
     /// </summary>
     /// <param name="options">Optional client configuration settings.</param>
     public YouTubeClient(YouTubeClientOptions? options = null)
+        : this(new InnerTubeSession(options))
     {
-        _session = new InnerTubeSession(options);
+    }
+
+    /// <summary>
+    ///     Initializes a new instance of the <see cref="YouTubeClient" /> class using the supplied HTTP transport.
+    /// </summary>
+    /// <param name="httpClient">The HTTP client used to send requests.</param>
+    /// <param name="options">Optional client configuration settings.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="httpClient" /> is <see langword="null" />.</exception>
+    public YouTubeClient(HttpClient httpClient, YouTubeClientOptions? options = null)
+        : this(new InnerTubeSession(options, httpClient ?? throw new ArgumentNullException(nameof(httpClient))))
+    {
+    }
+
+    private YouTubeClient(InnerTubeSession session)
+    {
+        _session = session;
 
         var videosHandler = new VideosHandler(_session);
         var searchHandler = new SearchHandler(_session);

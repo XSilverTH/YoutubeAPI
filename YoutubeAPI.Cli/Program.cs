@@ -194,11 +194,14 @@ public static class Program
             Language = options.Language,
             Region = options.Region,
             Authentication = auth,
-            VisitorData = options.VisitorData,
-            RolloutToken = options.RolloutToken,
-            ProofOfOriginToken = options.ProofOfOriginToken,
-            AuthUser = options.AuthUser,
-            PageId = options.PageId
+            InnerTube = new InnerTubeOptions
+            {
+                VisitorData = options.VisitorData,
+                RolloutToken = options.RolloutToken,
+                ProofOfOriginToken = options.ProofOfOriginToken,
+                AuthUser = options.AuthUser,
+                PageId = options.PageId
+            }
         };
 
         return new YouTubeClient(clientOptions);
