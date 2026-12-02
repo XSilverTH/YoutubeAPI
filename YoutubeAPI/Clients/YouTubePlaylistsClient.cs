@@ -14,8 +14,10 @@ public interface IPlaylistsClient
     Task<Playlist> GetAsync(PlaylistId playlistId, CancellationToken cancellationToken = default);
     Task<Playlist> GetAsync(string playlistId, CancellationToken cancellationToken = default);
     Task<Page<PlaylistItem, PlaylistItemsContinuation>> GetItemsPageAsync(PlaylistId playlistId, CancellationToken cancellationToken = default);
+    Task<Page<PlaylistItem, PlaylistItemsContinuation>> GetItemsPageAsync(string playlistId, CancellationToken cancellationToken = default);
     Task<Page<PlaylistItem, PlaylistItemsContinuation>> GetItemsPageAsync(PlaylistItemsContinuation continuation, CancellationToken cancellationToken = default);
     IAsyncEnumerable<PlaylistItem> GetItemsAsync(PlaylistId playlistId, CancellationToken cancellationToken = default);
+    IAsyncEnumerable<PlaylistItem> GetItemsAsync(string playlistId, CancellationToken cancellationToken = default);
     Task<Page<PlaylistSummary, OwnedPlaylistsContinuation>> GetMinePageAsync(CancellationToken cancellationToken = default);
     Task<Page<PlaylistSummary, OwnedPlaylistsContinuation>> GetMinePageAsync(OwnedPlaylistsContinuation continuation, CancellationToken cancellationToken = default);
     IAsyncEnumerable<PlaylistSummary> GetMineAsync(CancellationToken cancellationToken = default);
@@ -28,8 +30,12 @@ public interface IPlaylistsClient
     Task AddVideoAsync(string playlistId, VideoId videoId, CancellationToken cancellationToken = default);
     Task AddVideoAsync(string playlistId, string videoId, CancellationToken cancellationToken = default);
     Task RemoveItemAsync(PlaylistId playlistId, PlaylistItemId itemId, CancellationToken cancellationToken = default);
+    Task RemoveItemAsync(string playlistId, PlaylistItemId itemId, CancellationToken cancellationToken = default);
 }
 
+/// <summary>
+///     Provides operations for querying, managing, creating, and modifying YouTube playlists and their items.
+/// </summary>
 public sealed class YouTubePlaylistsClient : IPlaylistsClient
 {
     private readonly IYouTubePlaylistsHandler _handler;
@@ -45,7 +51,6 @@ public sealed class YouTubePlaylistsClient : IPlaylistsClient
     /// <param name="playlistId">The unique playlist identifier.</param>
     /// <param name="cancellationToken">A token to cancel the asynchronous operation.</param>
     /// <returns>A task yielding the full <see cref="Playlist" /> metadata.</returns>
-    /// <exception cref="NotSupportedException">Thrown when no underlying handler is configured.</exception>
     public Task<Playlist> GetAsync(PlaylistId playlistId, CancellationToken cancellationToken = default)
     {
         return _handler.GetAsync(playlistId, cancellationToken);
@@ -53,7 +58,7 @@ public sealed class YouTubePlaylistsClient : IPlaylistsClient
 
     public Task<Playlist> GetAsync(string playlistId, CancellationToken cancellationToken = default)
     {
-        return GetAsync(new PlaylistId(playlistId), cancellationToken);
+        return GetAsync(PlaylistId.Parse(playlistId), cancellationToken);
     }
 
     /// <summary>
@@ -68,6 +73,11 @@ public sealed class YouTubePlaylistsClient : IPlaylistsClient
     {
         return _handler.GetItemsPageAsync(playlistId, cancellationToken);
     }
+    public Task<Page<PlaylistItem, PlaylistItemsContinuation>> GetItemsPageAsync(string playlistId,
+        CancellationToken cancellationToken = default)
+    {
+        return GetItemsPageAsync(PlaylistId.Parse(playlistId), cancellationToken);
+    }
 
     public IAsyncEnumerable<PlaylistItem> GetItemsAsync(PlaylistId playlistId, CancellationToken cancellationToken = default)
     {
@@ -76,6 +86,11 @@ public sealed class YouTubePlaylistsClient : IPlaylistsClient
             (continuation, ct) => _handler.GetItemsPageAsync(continuation, ct),
             cancellationToken);
     }
+    public IAsyncEnumerable<PlaylistItem> GetItemsAsync(string playlistId,
+        CancellationToken cancellationToken = default)
+    {
+        return GetItemsAsync(PlaylistId.Parse(playlistId), cancellationToken);
+    }
 
     /// <summary>
     ///     Retrieves the next page of items contained within a playlist using a continuation token.
@@ -83,7 +98,6 @@ public sealed class YouTubePlaylistsClient : IPlaylistsClient
     /// <param name="continuation">The continuation token from a previous playlist items page.</param>
     /// <param name="cancellationToken">A token to cancel the asynchronous operation.</param>
     /// <returns>A task yielding the next page of playlist items with an optional continuation token.</returns>
-    /// <exception cref="NotSupportedException">Thrown when no underlying handler is configured.</exception>
     public Task<Page<PlaylistItem, PlaylistItemsContinuation>> GetItemsPageAsync(PlaylistItemsContinuation continuation,
         CancellationToken cancellationToken = default)
     {
@@ -97,7 +111,6 @@ public sealed class YouTubePlaylistsClient : IPlaylistsClient
     /// </summary>
     /// <param name="cancellationToken">A token to cancel the asynchronous operation.</param>
     /// <returns>A task yielding a page of owned playlist summaries with an optional continuation token.</returns>
-    /// <exception cref="NotSupportedException">Thrown when no underlying handler is configured.</exception>
     public Task<Page<PlaylistSummary, OwnedPlaylistsContinuation>> GetMinePageAsync(
         CancellationToken cancellationToken = default)
     {
@@ -117,7 +130,6 @@ public sealed class YouTubePlaylistsClient : IPlaylistsClient
     /// <param name="continuation">The continuation token from a previous owned playlists page.</param>
     /// <param name="cancellationToken">A token to cancel the asynchronous operation.</param>
     /// <returns>A task yielding the next page of owned playlist summaries with an optional continuation token.</returns>
-    /// <exception cref="NotSupportedException">Thrown when no underlying handler is configured.</exception>
     public Task<Page<PlaylistSummary, OwnedPlaylistsContinuation>> GetMinePageAsync(
         OwnedPlaylistsContinuation continuation, CancellationToken cancellationToken = default)
     {
@@ -132,7 +144,6 @@ public sealed class YouTubePlaylistsClient : IPlaylistsClient
     /// <param name="request">The creation parameters for the new playlist.</param>
     /// <param name="cancellationToken">A token to cancel the asynchronous operation.</param>
     /// <returns>A task yielding the <see cref="PlaylistId" /> of the newly created playlist.</returns>
-    /// <exception cref="NotSupportedException">Thrown when no underlying handler is configured.</exception>
     public Task<PlaylistId> CreateAsync(CreatePlaylistRequest request, CancellationToken cancellationToken = default)
     {
         return _handler.CreateAsync(request, cancellationToken);
@@ -154,7 +165,6 @@ public sealed class YouTubePlaylistsClient : IPlaylistsClient
     /// <param name="playlistId">The unique identifier of the playlist to delete.</param>
     /// <param name="cancellationToken">A token to cancel the asynchronous operation.</param>
     /// <returns>A task representing the asynchronous delete operation.</returns>
-    /// <exception cref="NotSupportedException">Thrown when no underlying handler is configured.</exception>
     public Task DeleteAsync(PlaylistId playlistId, CancellationToken cancellationToken = default)
     {
         return _handler.DeleteAsync(playlistId, cancellationToken);
@@ -162,7 +172,7 @@ public sealed class YouTubePlaylistsClient : IPlaylistsClient
 
     public Task DeleteAsync(string playlistId, CancellationToken cancellationToken = default)
     {
-        return DeleteAsync(new PlaylistId(playlistId), cancellationToken);
+        return DeleteAsync(PlaylistId.Parse(playlistId), cancellationToken);
     }
     public Task AddVideoAsync(PlaylistId playlistId, VideoId videoId, CancellationToken cancellationToken = default)
     {
@@ -171,17 +181,17 @@ public sealed class YouTubePlaylistsClient : IPlaylistsClient
 
     public Task AddVideoAsync(PlaylistId playlistId, string videoId, CancellationToken cancellationToken = default)
     {
-        return AddVideoAsync(playlistId, new VideoId(videoId), cancellationToken);
+        return AddVideoAsync(playlistId, VideoId.Parse(videoId), cancellationToken);
     }
 
     public Task AddVideoAsync(string playlistId, VideoId videoId, CancellationToken cancellationToken = default)
     {
-        return AddVideoAsync(new PlaylistId(playlistId), videoId, cancellationToken);
+        return AddVideoAsync(PlaylistId.Parse(playlistId), videoId, cancellationToken);
     }
 
     public Task AddVideoAsync(string playlistId, string videoId, CancellationToken cancellationToken = default)
     {
-        return AddVideoAsync(new PlaylistId(playlistId), new VideoId(videoId), cancellationToken);
+        return AddVideoAsync(PlaylistId.Parse(playlistId), VideoId.Parse(videoId), cancellationToken);
     }
 
 
@@ -192,10 +202,14 @@ public sealed class YouTubePlaylistsClient : IPlaylistsClient
     /// <param name="itemId">The playlist item occurrence identifier to remove.</param>
     /// <param name="cancellationToken">A token to cancel the asynchronous operation.</param>
     /// <returns>A task representing the asynchronous removal operation.</returns>
-    /// <exception cref="NotSupportedException">Thrown when no underlying handler is configured.</exception>
     public Task RemoveItemAsync(PlaylistId playlistId, PlaylistItemId itemId,
         CancellationToken cancellationToken = default)
     {
         return _handler.RemoveItemAsync(playlistId, itemId, cancellationToken);
+    }
+    public Task RemoveItemAsync(string playlistId, PlaylistItemId itemId,
+        CancellationToken cancellationToken = default)
+    {
+        return RemoveItemAsync(PlaylistId.Parse(playlistId), itemId, cancellationToken);
     }
 }

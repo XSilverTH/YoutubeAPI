@@ -6,9 +6,21 @@ namespace YoutubeAPI;
 /// <summary>
 ///     The primary client entry point for interacting with YouTube data and account services.
 /// </summary>
-public sealed class YouTubeClient : IDisposable
+public interface IYouTubeClient : IDisposable
 {
-    private readonly InnerTubeSession? _session;
+    IVideosClient Videos { get; }
+    IChannelsClient Channels { get; }
+    IPlaylistsClient Playlists { get; }
+    ISearchClient Search { get; }
+    IAccountClient Account { get; }
+}
+
+/// <summary>
+///     The primary client entry point for interacting with YouTube data and account services.
+/// </summary>
+public sealed class YouTubeClient : IYouTubeClient
+{
+    private readonly InnerTubeSession _session;
     private bool _disposed;
 
     /// <summary>
@@ -95,6 +107,6 @@ public sealed class YouTubeClient : IDisposable
             return;
 
         _disposed = true;
-        _session?.Dispose();
+        _session.Dispose();
     }
 }

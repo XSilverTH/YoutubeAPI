@@ -10,8 +10,6 @@ namespace YoutubeAPI.Clients;
 public interface IAccountClient
 {
     Task<Profile> GetProfileAsync(CancellationToken cancellationToken = default);
-    Task SubscribeAsync(ChannelId channelId, CancellationToken cancellationToken = default);
-    Task UnsubscribeAsync(ChannelId channelId, CancellationToken cancellationToken = default);
     Task RemoveHistoryEntryAsync(HistoryEntryId entryId, CancellationToken cancellationToken = default);
     Task ClearHistoryAsync(CancellationToken cancellationToken = default);
     Task<Page<FeedItem, HomeContinuation>> GetHomeFeedPageAsync(CancellationToken cancellationToken = default);
@@ -28,7 +26,7 @@ public interface IAccountClient
     IAsyncEnumerable<HistoryEntry> GetHistoryAsync(CancellationToken cancellationToken = default);
 }
 
-/// <summary>Provides account profile, feed, subscription, and history operations.</summary>
+/// <summary>Provides account profile, feed, and history operations.</summary>
 public sealed class YouTubeAccountClient : IAccountClient
 {
     private readonly IYouTubeAccountHandler _handler;
@@ -41,8 +39,6 @@ public sealed class YouTubeAccountClient : IAccountClient
     }
 
     public Task<Profile> GetProfileAsync(CancellationToken cancellationToken = default) => _handler.GetProfileAsync(cancellationToken);
-    public Task SubscribeAsync(ChannelId channelId, CancellationToken cancellationToken = default) => _handler.SubscribeAsync(channelId, cancellationToken);
-    public Task UnsubscribeAsync(ChannelId channelId, CancellationToken cancellationToken = default) => _handler.UnsubscribeAsync(channelId, cancellationToken);
     public Task RemoveHistoryEntryAsync(HistoryEntryId entryId, CancellationToken cancellationToken = default) => _handler.RemoveHistoryEntryAsync(entryId, cancellationToken);
     public Task ClearHistoryAsync(CancellationToken cancellationToken = default) => _handler.ClearHistoryAsync(cancellationToken);
 

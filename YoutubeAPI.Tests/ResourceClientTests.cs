@@ -100,6 +100,49 @@ public sealed class ResourceClientTests
             video => Assert.Equal("dQw4w9WgXcQ", video.GetString()),
             video => Assert.Equal("abcdefghijk", video.GetString()));
     }
+
+    [Fact]
+    public async Task PlaylistUrlSupportsItemsPageAndStreamAndRemovalUsesCanonicalIds()
+    {
+        var authentication = YouTubeCookieAuthentication.FromNetscape(
+            ".youtube.com\tTRUE\t/\tTRUE\t2147483647\tSAPISID\ttest-sapisid\n");
+        var handler = new RecordingHandler(
+            RequestResponse.Bootstrap,
+            RequestResponse.PlaylistItems,
+            RequestResponse.PlaylistItems,
+            RequestResponse.EditPlaylistItem);
+        using var httpClient = new HttpClient(handler);
+        using var client = new YouTubeClient(httpClient,
+            new YouTubeClientOptions { Authentication = authentication });
+        const string playlistUrl = "https://www.youtube.com/playlist?list=PLcreated123";
+
+        var page = await client.Playlists.GetItemsPageAsync(playlistUrl);
+        Assert.Collection(page.Items,
+            item =>
+            {
+                Assert.Equal("setVideoId123", item.Id?.Value);
+                Assert.True(item.IsAvailable);
+                Assert.Equal("dQw4w9WgXcQ", item.Video?.Id.Value);
+            });
+
+        var streamed = new List<YoutubeAPI.Models.Playlists.PlaylistItem>();
+        await foreach (var item in client.Playlists.GetItemsAsync(playlistUrl))
+            streamed.Add(item);
+        Assert.Single(streamed);
+        Assert.Equal("setVideoId123", streamed[0].Id?.Value);
+
+        await client.Playlists.RemoveItemAsync(playlistUrl, new PlaylistItemId("setVideoId123"));
+        Assert.Equal(4, handler.Requests.Count);
+        using var edit = JsonDocument.Parse(handler.Requests[3].Body);
+        var actions = edit.RootElement.GetProperty("actions");
+        Assert.Equal("PLcreated123", edit.RootElement.GetProperty("playlistId").GetString());
+        Assert.Collection(actions.EnumerateArray(), action =>
+        {
+            Assert.Equal("ACTION_REMOVE_VIDEO_BY_SET_VIDEO_ID", action.GetProperty("action").GetString());
+            Assert.Equal("setVideoId123", action.GetProperty("setVideoId").GetString());
+        });
+    }
+
     private sealed class RecordingHandler(params RequestResponse[] responses) : HttpMessageHandler
     {
         private readonly Queue<RequestResponse> _responses = new(responses);
@@ -162,6 +205,18 @@ public sealed class ResourceClientTests
         public static RequestResponse CreatePlaylist => new(new HttpResponseMessage(HttpStatusCode.OK)
         {
             Content = new StringContent("{\"playlistId\":\"PLcreated123\"}", Encoding.UTF8, "application/json")
+        });
+
+        public static RequestResponse PlaylistItems => new(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(
+                """{"contents":[{"playlistVideoRenderer":{"videoId":"dQw4w9WgXcQ","title":{"simpleText":"Video"},"setVideoId":"setVideoId123","isPlayable":true}}]}""",
+                Encoding.UTF8, "application/json")
+        });
+
+        public static RequestResponse EditPlaylistItem => new(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("""{"status":"STATUS_SUCCEEDED"}""", Encoding.UTF8, "application/json")
         });
     }
 }
