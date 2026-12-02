@@ -30,6 +30,7 @@ internal static class DownloadCommands
         var concurrency = new Option<int>("--concurrency") { Description = "Maximum simultaneous downloads.", DefaultValueFactory = _ => 2 };
         concurrency.Aliases.Add("-j");
         var retries = new Option<int>("--retries") { Description = "Maximum retries per item.", DefaultValueFactory = _ => 2 };
+        var keepPartial = new Option<bool>("--keep-partial") { Description = "Keep partial files after Ctrl+C so a later run can resume." };
         var ffmpeg = new Option<string?>("--ffmpeg-path") { Description = "Path to ffmpeg executable." };
         var playlist = new Option<bool>("--playlist") { Description = "Treat ambiguous targets as playlists." };
         var noPlaylist = new Option<bool>("--no-playlist") { Description = "Treat ambiguous targets as videos." };
@@ -43,6 +44,7 @@ internal static class DownloadCommands
         command.Options.Add(subtitleLanguageOption);
         command.Options.Add(thumbnail); command.Options.Add(embedSubs); command.Options.Add(embedThumbnail);
         command.Options.Add(output); command.Options.Add(outputDir); command.Options.Add(concurrency); command.Options.Add(retries);
+        command.Options.Add(keepPartial);
         command.Options.Add(ffmpeg); command.Options.Add(playlist); command.Options.Add(noPlaylist); command.Options.Add(preferMuxed);
         command.Options.Add(noFallback); command.Options.Add(overwrite); command.Options.Add(skipExisting); command.Options.Add(failFast);
         command.SetAction(async (parse, token) =>
@@ -103,11 +105,13 @@ internal static class DownloadCommands
                 WriteThumbnail = parse.GetValue(thumbnail),
                 EmbedSubtitles = parse.GetValue(embedSubs),
                 EmbedThumbnail = parse.GetValue(embedThumbnail),
+                KeepPartialOnInterruption = parse.GetValue(keepPartial),
                 MaxRetries = retryCount
             };
             using var client = CreateClient(global);
             var batch = client.Downloads.CreateBatch(sources, downloadOptions, new DownloadBatchOptions { Concurrency = count, FailFast = parse.GetValue(failFast) });
-            return await DownloadOutput.RunAsync(batch, global, interactive, token);
+            int? knownTotal = sources.All(static source => source.VideoId is not null) ? sources.Length : null;
+            return await DownloadOutput.RunAsync(batch, global, interactive, token, singleVideo: knownTotal == 1, knownTotal: knownTotal);
         });
         return command;
     }

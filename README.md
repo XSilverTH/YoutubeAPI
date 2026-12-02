@@ -72,11 +72,13 @@ ytapi download dQw4w9WgXcQ M7lc1UVf-VE --fail-fast --ndjson
 
 Combined audio/video is the default. `--quality 1080p` caps video height; `--prefer-muxed` prefers a combined stream when available. The default permits muxed fallback if separate audio/video processing cannot be used; `--no-muxed-fallback` disables that fallback. `-x` and `--audio-only` select audio-only mode; `--audio-format mp3` requests conversion to that format and also selects audio-only mode, so it can be used alone or with `-x`. Without a requested audio format, audio-only downloads retain a suitable native audio format. Conversion, embedding subtitles, and embedding a thumbnail require ffmpeg; when unavailable, a request requiring processing fails rather than pretending to have completed it.
 
+At the same resolution and frame rate, the downloader prefers AV1, then VP9, then H.264 when available, rather than defaulting to the largest stream.
+
 `--subtitles` writes sidecars for all available subtitle languages; use `--sub-langs en,en-US` to write only selected languages. `--thumbnail` writes a thumbnail sidecar. `--embed-subs` embeds the selected subtitle tracks (all by default), and `--embed-thumbnail` embeds the thumbnail; neither embed option writes a sidecar by itself. Sidecar paths are included in results.
 
 `-o` / `--output` sets the output filename template; `--output-dir` selects its directory (including a caller-controlled directory in a template). The default template is `%(title)s [%(id)s].%(ext)s`. Supported substitutions are title, video ID, and extension; substituted metadata is sanitized. Existing-file handling defaults to rename to avoid clobbering; choose `--overwrite` to replace or `--skip-existing` to leave existing files untouched. These conflict options are mutually exclusive.
 
-`--concurrency` controls parallel jobs (default 2); `--fail-fast` stops starting further work after a failure. `--json` emits JSON and `--ndjson` emits newline-delimited structured progress/results; in auto mode, terminal output is human-readable and redirected output defaults to JSON. A job's progress includes state, bytes downloaded and total when known, transfer rate, ETA, and selected stream; batch output reports aggregate state and item outcomes. Cancellation is reported with exit code 130.
+`--concurrency` controls parallel jobs (default 2); `--fail-fast` stops starting further work after a failure. In a terminal, a single video shows preparation and then byte progress; a batch shows overall progress and a row for each active video. Redirected output defaults to JSON; `--ndjson` streams structured progress and results. Ctrl+C exits with code 130 and removes that run's partial files by default. Pass `--keep-partial` to resume a cancelled download on a later run.
 
 ffmpeg is discovered from `--ffmpeg-path`, `YTAPI_FFMPEG_PATH`, saved configuration, the application base directory, or the executable search path. Set a persistent path with:
 
@@ -127,6 +129,8 @@ await batch.WaitAsync(cancellationToken);
 ```
 
 Jobs support pause, resume, and cancel. Pausing retains partial transfer data; on completion, `PauseAsync` has settled parts and may have produced a complete result. Restart a paused or cancelled job by creating a job again with the same options and target; `.part.json` stores transfer metadata, not stream URLs. Resumes use HTTP Range requests when supported; if the server ignores a Range request, the transfer restarts rather than appending duplicate bytes. Expired stream URLs are refreshed and retried within the configured retry limit. This is transfer resumption, not guaranteed continuation across every server or representation change. A cancellation token passed to `StartAsync` cancels the work; one passed to `WaitAsync` stops only that wait.
+
+The library keeps resumable files by default. Set `DownloadOptions.KeepPartialOnInterruption` to `false` to discard them on cancellation or pause.
 
 
 The CLI uses resource subcommands: comments are under `video comments`, ratings under `video rating` / `video rate`, suggestions under `search suggestions`, and feeds/history under `account feed` / `account history`. This reflects the command structure, rather than former top-level commands such as `comments`, `rating`, `suggestions`, and `feed`.

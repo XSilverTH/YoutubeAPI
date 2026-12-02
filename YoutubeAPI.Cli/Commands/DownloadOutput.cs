@@ -15,7 +15,7 @@ internal static class DownloadOutput
     private static readonly TimeSpan RefreshInterval = TimeSpan.FromMilliseconds(250);
 
     internal static async Task<int> RunAsync(DownloadBatch batch, GlobalOptions options, bool interactive,
-        CancellationToken token)
+        CancellationToken token, bool singleVideo = false, int? knownTotal = null)
     {
         await batch.StartAsync(token);
         DownloadBatchResult result;
@@ -24,9 +24,10 @@ internal static class DownloadOutput
             if (options.Format == "ndjson")
                 result = await RunNdjsonAsync(batch, options, token);
             else if (interactive && !options.Quiet && options.Format == "text")
-                result = await RunInteractiveAsync(batch, options, token);
+                result = await RunInteractiveAsync(batch, options, singleVideo, knownTotal, token);
             else
                 result = await batch.WaitAsync(token);
+            token.ThrowIfCancellationRequested();
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
@@ -45,31 +46,27 @@ internal static class DownloadOutput
     }
 
     private static async Task<DownloadBatchResult> RunInteractiveAsync(DownloadBatch batch, GlobalOptions options,
-        CancellationToken token)
+        bool singleVideo, int? knownTotal, CancellationToken token)
     {
         var console = Ansi.CreateErrorConsole(options.NoColor);
         if (!console.Profile.Capabilities.Ansi)
             return await batch.WaitAsync(token);
 
-        return await console.Progress()
-            .AutoClear(true)
-            .HideCompleted(false)
-            .Columns(new TaskDescriptionColumn(), new ProgressBarColumn(), new PercentageColumn())
-            .StartAsync(async context =>
+        var initial = new Markup(Markup.Escape(DownloadProgressDisplay.Render(batch.Progress, singleVideo, knownTotal)));
+        return await console.Live(initial).AutoClear(true).StartAsync(async context =>
+        {
+            while (!batch.Completion.IsCompleted)
             {
-                var task = context.AddTask("Downloads", maxValue: 100);
-                while (!batch.Completion.IsCompleted)
-                {
-                    token.ThrowIfCancellationRequested();
-                    RenderProgress(task, batch.Progress);
-                    await Task.Delay(RefreshInterval, token);
-                }
-                var result = await batch.WaitAsync(token);
-                RenderProgress(task, batch.Progress);
-                task.Value = 100;
-                return result;
-            });
+                token.ThrowIfCancellationRequested();
+                context.UpdateTarget(new Markup(Markup.Escape(DownloadProgressDisplay.Render(batch.Progress, singleVideo, knownTotal))));
+                await Task.Delay(RefreshInterval, token);
+            }
+            var result = await batch.WaitAsync(token);
+            context.UpdateTarget(new Markup(Markup.Escape(DownloadProgressDisplay.Render(batch.Progress, singleVideo, knownTotal))));
+            return result;
+        });
     }
+
 
     private static async Task<DownloadBatchResult> RunNdjsonAsync(DownloadBatch batch, GlobalOptions options,
         CancellationToken token)
@@ -92,16 +89,6 @@ internal static class DownloadOutput
         return result;
     }
 
-    private static void RenderProgress(ProgressTask task, DownloadBatchProgress progress)
-    {
-        var total = progress.Total;
-        var detail = progress.Items.FirstOrDefault(static item => item.State is DownloadState.Downloading or DownloadState.Muxing or DownloadState.PostProcessing);
-        var description = $"Downloads {progress.Completed}/{total?.ToString(CultureInfo.CurrentCulture) ?? "?"}  {FormatBytes(progress.BytesDownloaded)}";
-        if (detail is not null)
-            description += $"  {detail.State}";
-        task.Description = Markup.Escape(description);
-        task.Value = total is > 0 ? Math.Min(100, 100d * progress.Completed / total.Value) : 0;
-    }
 
     private static DownloadOutputResult CreateResult(DownloadBatchProgress progress, DownloadBatchResult result) =>
         new(ToProgress(progress), result.Items.Select(item => new DownloadOutputItem(item.VideoId, item.State,
