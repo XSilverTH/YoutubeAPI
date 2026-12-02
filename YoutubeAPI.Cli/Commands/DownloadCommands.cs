@@ -76,7 +76,7 @@ internal static class DownloadCommands
             var replace = parse.GetValue(overwrite);
             var skip = parse.GetValue(skipExisting);
             if (replace && skip) throw new ArgumentException("--overwrite and --skip-existing are mutually exclusive.");
-            var interactive = !global.NoInteractive && global.Format == "text" && !Console.IsInputRedirected && !Console.IsOutputRedirected && !Console.IsErrorRedirected;
+            var interactive = IsInteractive(global);
             Func<string, CancellationToken, Task<bool>>? prompt = null;
             if (interactive && !global.Yes && !playlistSpecified && !chooseVideo)
                 prompt = async (value, ct) =>
@@ -86,7 +86,7 @@ internal static class DownloadCommands
                     return string.Equals(answer?.Trim(), "y", StringComparison.OrdinalIgnoreCase) || string.Equals(answer?.Trim(), "yes", StringComparison.OrdinalIgnoreCase);
                 };
             var sources = await DownloadTargets.ResolveAsync(sourceArgs, playlistSpecified ? choosePlaylist : chooseVideo ? false : null, prompt, token);
-            var ffmpegPath = parse.GetValue(ffmpeg) ?? Environment.GetEnvironmentVariable("YTAPI_FFMPEG_PATH") ?? config.FfmpegPath;
+            var ffmpegPath = DownloadRunner.ResolveFfmpegPath(parse.GetValue(ffmpeg), config);
             var languages = parse.GetValue(subtitleLanguageOption)?.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
             if (languages is { Length: 0 })
                 throw new ArgumentException("--sub-langs requires at least one language tag.");
@@ -99,7 +99,7 @@ internal static class DownloadCommands
                 PreferMuxed = parse.GetValue(preferMuxed),
                 AllowMuxedFallback = !parse.GetValue(noFallback),
                 FfmpegPath = ffmpegPath,
-                OutputTemplate = MakeTemplate(parse.GetValue(output), parse.GetValue(outputDir)),
+                OutputTemplate = DownloadRunner.MakeTemplate(parse.GetValue(output), parse.GetValue(outputDir)),
                 ConflictPolicy = replace ? DownloadConflictPolicy.Overwrite : skip ? DownloadConflictPolicy.Skip : DownloadConflictPolicy.Rename,
                 SubtitleLanguages = subtitleLanguages,
                 WriteThumbnail = parse.GetValue(thumbnail),
@@ -109,16 +109,15 @@ internal static class DownloadCommands
                 MaxRetries = retryCount
             };
             using var client = CreateClient(global);
-            var batch = client.Downloads.CreateBatch(sources, downloadOptions, new DownloadBatchOptions { Concurrency = count, FailFast = parse.GetValue(failFast) });
-            int? knownTotal = sources.All(static source => source.VideoId is not null) ? sources.Length : null;
-            return await DownloadOutput.RunAsync(batch, global, interactive, token, singleVideo: knownTotal == 1, knownTotal: knownTotal);
+            return await DownloadRunner.ExecuteAsync(
+                client,
+                sources,
+                downloadOptions,
+                new DownloadBatchOptions { Concurrency = count, FailFast = parse.GetValue(failFast) },
+                global,
+                interactive,
+                token);
         });
         return command;
-    }
-
-    private static string MakeTemplate(string? template, string? directory)
-    {
-        template ??= "%(title)s [%(id)s].%(ext)s";
-        return directory is null ? template : Path.Combine(directory, template);
     }
 }

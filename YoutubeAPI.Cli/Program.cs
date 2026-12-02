@@ -13,7 +13,7 @@ public static class Program
     {
         var definitions = GlobalOptions.CreateDefinitions();
         var root = BuildRoot(definitions);
-        var result = root.Parse(args);
+        var result = root.Parse(args, new ParserConfiguration { ResponseFileTokenReplacer = null });
 
         try
         {
@@ -50,6 +50,12 @@ public static class Program
     private static RootCommand BuildRoot(OptionDefinitions definitions)
     {
         var root = new RootCommand("Browse YouTube, download media, and manage your account from the terminal.");
+        var target = new Argument<string?>("target")
+        {
+            Arity = ArgumentArity.ZeroOrOne,
+            Description = "YouTube URL, ID, channel, or file of URLs for interactive mode."
+        };
+        root.Arguments.Add(target);
         definitions.AddToCommand(root);
         root.Subcommands.Add(VideoCommands.Build(definitions));
         root.Subcommands.Add(DownloadCommands.Build(definitions));
@@ -60,6 +66,20 @@ public static class Program
         root.Subcommands.Add(ConfigCommands.Build(definitions));
 
         var help = new HelpAction();
+        root.SetAction(async (parseResult, cancellationToken) =>
+        {
+            var value = parseResult.GetValue(target);
+            if (string.IsNullOrEmpty(value))
+                return help.Invoke(parseResult);
+
+            var global = definitions.Parse(parseResult);
+            if (!CommandRuntime.IsInteractive(global))
+                throw new ArgumentException(
+                    "Interactive auto mode requires an interactive terminal with text output. Use an explicit subcommand instead (for example: ytapi download, ytapi video, ytapi channel, ytapi playlist).");
+
+            return await AutoMode.RunAsync(value, global, cancellationToken);
+        });
+
         UseHelpForGroups(root);
         return root;
 

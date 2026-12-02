@@ -11,6 +11,10 @@ internal static class CommandRuntime
 
     internal static YouTubeClient CreateClient(GlobalOptions options) => ClientFactory.Create(options);
 
+    internal static bool IsInteractive(GlobalOptions options) =>
+        !options.NoInteractive && options.Format == "text" &&
+        !Console.IsInputRedirected && !Console.IsOutputRedirected && !Console.IsErrorRedirected;
+
     internal static void SetNetworkAction(
         Command command,
         OptionDefinitions definitions,
@@ -21,8 +25,7 @@ internal static class CommandRuntime
         {
             PaginationOptions.ValidateScope(result);
             var options = definitions.Parse(result);
-            var interactive = !options.NoInteractive && options.Format == "text" &&
-                              !Console.IsInputRedirected && !Console.IsOutputRedirected && !Console.IsErrorRedirected;
+            var interactive = IsInteractive(options);
 
             if (confirmation is not null && !options.Yes)
             {

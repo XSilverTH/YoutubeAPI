@@ -288,7 +288,7 @@ public static class TableFormatter
         RenderContinuation(next, writer);
     }
 
-    public static void RenderVideo(Video video, TextWriter writer)
+    public static void RenderVideoSummary(Video video, TextWriter writer)
     {
         writer.WriteLine($"ID:           {Safe(video.Id.Value)}");
         writer.WriteLine($"Title:        {Safe(video.Title)}");
@@ -300,30 +300,45 @@ public static class TableFormatter
         writer.WriteLine($"Likes:        {video.Statistics.LikeCount?.ToString(CultureInfo.InvariantCulture) ?? "-"}");
         writer.WriteLine($"Comments:     {video.Statistics.CommentCount?.ToString(CultureInfo.InvariantCulture) ?? "-"}");
         writer.WriteLine($"Keywords:     {(video.Keywords.Count > 0 ? string.Join(", ", video.Keywords.Select(Safe)) : "-")}");
+    }
+
+    public static void RenderVideo(Video video, TextWriter writer)
+    {
+        RenderVideoSummary(video, writer);
         writer.WriteLine();
         writer.WriteLine("Description:");
         writer.WriteLine(SanitizeText(video.Description));
     }
 
-    public static void RenderChannel(Channel channel, TextWriter writer)
+    public static void RenderChannelSummary(Channel channel, TextWriter writer)
     {
         writer.WriteLine($"ID:           {Safe(channel.Id.Value)}");
         writer.WriteLine($"Title:        {Safe(channel.Title)}");
         writer.WriteLine($"Handle:       {Safe(channel.Handle)}");
         writer.WriteLine($"Subscribers:  {channel.SubscriberCount?.ToString(CultureInfo.InvariantCulture) ?? "-"}");
         writer.WriteLine($"Verified:     {(channel.IsVerified ? "Yes" : "No")}");
+    }
+
+    public static void RenderChannel(Channel channel, TextWriter writer)
+    {
+        RenderChannelSummary(channel, writer);
         writer.WriteLine();
         writer.WriteLine("Description:");
         writer.WriteLine(SanitizeText(channel.Description));
     }
 
-    public static void RenderPlaylist(Playlist playlist, TextWriter writer)
+    public static void RenderPlaylistSummary(Playlist playlist, TextWriter writer)
     {
         writer.WriteLine($"ID:           {Safe(playlist.Id.Value)}");
         writer.WriteLine($"Title:        {Safe(playlist.Title)}");
         writer.WriteLine($"Author:       {Safe(playlist.Author?.Title)}");
         writer.WriteLine($"Item Count:   {playlist.ItemCount?.ToString(CultureInfo.InvariantCulture) ?? "-"}");
         writer.WriteLine($"Privacy:      {Safe(playlist.Privacy?.ToString())}");
+    }
+
+    public static void RenderPlaylist(Playlist playlist, TextWriter writer)
+    {
+        RenderPlaylistSummary(playlist, writer);
         if (string.IsNullOrEmpty(playlist.Description)) return;
         writer.WriteLine();
         writer.WriteLine("Description:");
@@ -379,7 +394,7 @@ public static class TableFormatter
         writer.WriteLine($"Rating:   {result.Rating}");
     }
 
-    private static string FormatDuration(TimeSpan? duration)
+    internal static string FormatDuration(TimeSpan? duration)
     {
         if (duration is null) return "-";
         var d = duration.Value;
