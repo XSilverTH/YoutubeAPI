@@ -2,6 +2,7 @@ using System.CommandLine;
 using YoutubeAPI.Cli.Configuration;
 using YoutubeAPI.Cli.Options;
 using YoutubeAPI.Downloads;
+using YoutubeAPI.Models.Streams;
 using static YoutubeAPI.Cli.Commands.CommandRuntime;
 
 namespace YoutubeAPI.Cli.Commands;
@@ -36,6 +37,10 @@ internal static class DownloadCommands
         var noPlaylist = new Option<bool>("--no-playlist") { Description = "Treat ambiguous targets as videos." };
         var preferMuxed = new Option<bool>("--prefer-muxed") { Description = "Prefer a muxed audio/video stream." };
         var noFallback = new Option<bool>("--no-muxed-fallback") { Description = "Disable fallback to muxed streams." };
+        var videoCodec = new Option<string?>("--video-codec") { Description = "Filter video streams by codec (e.g. avc1, vp9, av1)." };
+        var audioCodec = new Option<string?>("--audio-codec") { Description = "Filter audio streams by codec (e.g. opus, mp4a, aac)." };
+        var videoItag = new Option<int?>("--video-itag") { Description = "Select a specific video stream by itag." };
+        var audioItag = new Option<int?>("--audio-itag") { Description = "Select a specific audio stream by itag." };
         var overwrite = new Option<bool>("--overwrite") { Description = "Replace existing files." };
         var skipExisting = new Option<bool>("--skip-existing") { Description = "Skip existing files." };
         var failFast = new Option<bool>("--fail-fast") { Description = "Stop scheduling downloads after a failure." };
@@ -46,7 +51,9 @@ internal static class DownloadCommands
         command.Options.Add(output); command.Options.Add(outputDir); command.Options.Add(concurrency); command.Options.Add(retries);
         command.Options.Add(keepPartial);
         command.Options.Add(ffmpeg); command.Options.Add(playlist); command.Options.Add(noPlaylist); command.Options.Add(preferMuxed);
-        command.Options.Add(noFallback); command.Options.Add(overwrite); command.Options.Add(skipExisting); command.Options.Add(failFast);
+        command.Options.Add(noFallback); command.Options.Add(videoCodec); command.Options.Add(audioCodec);
+        command.Options.Add(videoItag); command.Options.Add(audioItag);
+        command.Options.Add(overwrite); command.Options.Add(skipExisting); command.Options.Add(failFast);
         command.SetAction(async (parse, token) =>
         {
             PaginationOptions.ValidateScope(parse);
@@ -65,6 +72,19 @@ internal static class DownloadCommands
             var format = parse.GetValue(audioFormat)?.ToLowerInvariant();
             if (format is not null && format is not ("native" or "mp3" or "m4a" or "opus" or "flac"))
                 throw new ArgumentException("--audio-format must be native, mp3, m4a, opus, or flac.");
+            var audioOnly = parse.GetValue(audio) || format is not null;
+            var requestedVideoCodec = parse.GetResult(videoCodec) is { Implicit: false }
+                ? RequireNonEmpty(parse.GetValue(videoCodec), "--video-codec")
+                : null;
+            var requestedAudioCodec = parse.GetResult(audioCodec) is { Implicit: false }
+                ? RequireNonEmpty(parse.GetValue(audioCodec), "--audio-codec")
+                : null;
+            var requestedVideoItag = parse.GetValue(videoItag);
+            var requestedAudioItag = parse.GetValue(audioItag);
+            if (requestedVideoItag <= 0) throw new ArgumentException("--video-itag must be positive.");
+            if (requestedAudioItag <= 0) throw new ArgumentException("--audio-itag must be positive.");
+            if (audioOnly && (requestedVideoCodec is not null || requestedVideoItag is not null))
+                throw new ArgumentException("--video-codec and --video-itag cannot be used with --audio-only or --audio-format.");
             var count = parse.GetValue(concurrency);
             var retryCount = parse.GetValue(retries);
             if (count <= 0) throw new ArgumentException("--concurrency must be positive.");
@@ -93,11 +113,13 @@ internal static class DownloadCommands
             IReadOnlyList<string>? subtitleLanguages = languages ?? (parse.GetValue(subtitles) ? AllSubtitleLanguages : null);
             var downloadOptions = new DownloadOptions
             {
-                Mode = parse.GetValue(audio) || format is not null ? DownloadMode.AudioOnly : DownloadMode.Combined,
+                Mode = audioOnly ? DownloadMode.AudioOnly : DownloadMode.Combined,
                 MaxHeight = maxHeight,
                 AudioFormat = format == "native" ? null : format,
                 PreferMuxed = parse.GetValue(preferMuxed),
                 AllowMuxedFallback = !parse.GetValue(noFallback),
+                VideoFilter = BuildVideoFilter(requestedVideoCodec, requestedVideoItag),
+                AudioFilter = BuildAudioFilter(requestedAudioCodec, requestedAudioItag),
                 FfmpegPath = ffmpegPath,
                 OutputTemplate = DownloadRunner.MakeTemplate(parse.GetValue(output), parse.GetValue(outputDir)),
                 ConflictPolicy = replace ? DownloadConflictPolicy.Overwrite : skip ? DownloadConflictPolicy.Skip : DownloadConflictPolicy.Rename,
@@ -120,4 +142,50 @@ internal static class DownloadCommands
         });
         return command;
     }
+
+    private static string RequireNonEmpty(string? value, string optionName) =>
+        string.IsNullOrWhiteSpace(value)
+            ? throw new ArgumentException($"{optionName} cannot be empty.")
+            : value.Trim();
+
+    internal static Func<IVideoStreamInfo, bool>? BuildVideoFilter(string? codec, int? itag)
+    {
+        if (codec is null && itag is null) return null;
+        return stream =>
+            (itag is null || stream.Itag == itag.Value)
+            && (codec is null || MatchesVideoCodec(stream, codec));
+    }
+
+    internal static Func<IAudioStreamInfo, bool>? BuildAudioFilter(string? codec, int? itag)
+    {
+        if (codec is null && itag is null) return null;
+        return stream =>
+            (itag is null || stream.Itag == itag.Value)
+            && (codec is null || MatchesAudioCodec(stream, codec));
+    }
+
+    private static bool MatchesVideoCodec(IVideoStreamInfo stream, string requested)
+    {
+        var candidate = stream.VideoCodec ?? stream.Codecs ?? stream.MimeType;
+        return requested.Trim().ToLowerInvariant() switch
+        {
+            "av1" or "av01" => Contains(candidate, "av01") || Contains(candidate, "av1"),
+            "vp9" or "vp09" => Contains(candidate, "vp09") || Contains(candidate, "vp9"),
+            "avc" or "avc1" or "h264" or "h.264" => Contains(candidate, "avc1") || Contains(candidate, "avc"),
+            var other => Contains(candidate, other)
+        };
+    }
+
+    private static bool MatchesAudioCodec(IAudioStreamInfo stream, string requested)
+    {
+        var candidate = stream.AudioCodec ?? stream.Codecs ?? stream.MimeType;
+        return requested.Trim().ToLowerInvariant() switch
+        {
+            "aac" or "mp4a" => Contains(candidate, "mp4a") || Contains(candidate, "aac"),
+            var other => Contains(candidate, other)
+        };
+    }
+
+    private static bool Contains(string? value, string token) =>
+        value is not null && value.Contains(token, StringComparison.OrdinalIgnoreCase);
 }

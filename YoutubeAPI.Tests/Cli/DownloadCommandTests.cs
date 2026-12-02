@@ -4,6 +4,7 @@ using YoutubeAPI.Cli;
 using YoutubeAPI.Cli.Commands;
 using YoutubeAPI.Downloads;
 using YoutubeAPI.Cli.Options;
+using YoutubeAPI.Models.Streams;
 using YoutubeAPI.Models.ValueTypes;
 using Xunit;
 
@@ -95,10 +96,18 @@ public sealed class DownloadCommandTests
     [InlineData("--concurrency", "0")]
     [InlineData("--playlist", "--no-playlist")]
     [InlineData("--overwrite", "--skip-existing")]
-    public async Task InvalidDownloadOptionsAreUsageErrorsBeforeNetwork(string option, string value)
+    [InlineData("--video-itag", "0")]
+    [InlineData("--video-itag", "-5")]
+    [InlineData("--audio-itag", "0")]
+    [InlineData("--video-codec", "")]
+    [InlineData("--audio-codec", "   ")]
+    [InlineData("--audio-only", "--video-codec", "avc1")]
+    [InlineData("--audio-only", "--video-itag", "137")]
+    [InlineData("--audio-format", "mp3", "--video-codec", "av1")]
+    public async Task InvalidDownloadOptionsAreUsageErrorsBeforeNetwork(params string[] extraArgs)
     {
         using var cli = new IsolatedCli();
-        var result = await cli.Run("download", Video, option, value);
+        var result = await cli.Run(["download", Video, .. extraArgs]);
         Assert.Equal(2, result.ExitCode);
     }
 
@@ -209,6 +218,68 @@ public sealed class DownloadCommandTests
         }
     }
 
+
+    [Theory]
+    [InlineData("av1", 399)]
+    [InlineData("av01", 399)]
+    [InlineData("vp9", 248)]
+    [InlineData("avc1", 137)]
+    [InlineData("avc", 137)]
+    [InlineData("h264", 137)]
+    public void VideoCodecFilterSelectsMatchingTrackOverDefaultCodecRanking(string requestedCodec, int expectedItag)
+    {
+        var manifest = CreateSampleManifest();
+        var options = new DownloadOptions { VideoFilter = DownloadCommands.BuildVideoFilter(requestedCodec, null) };
+
+        var selection = MediaSelection.Select(manifest, options, ffmpegAvailable: true);
+
+        Assert.Equal(expectedItag, selection.Streams[0].Itag);
+    }
+
+    [Theory]
+    [InlineData("aac", 140)]
+    [InlineData("mp4a", 140)]
+    [InlineData("opus", 251)]
+    public void AudioCodecFilterSelectsMatchingAudioTrack(string requestedCodec, int expectedItag)
+    {
+        var manifest = CreateSampleManifest();
+        var options = new DownloadOptions { AudioFilter = DownloadCommands.BuildAudioFilter(requestedCodec, null) };
+
+        var selection = MediaSelection.Select(manifest, options, ffmpegAvailable: true);
+
+        Assert.Equal(expectedItag, selection.Streams[1].Itag);
+    }
+
+    [Fact]
+    public void ItagFiltersSelectExactVideoAndAudioTracks()
+    {
+        var manifest = CreateSampleManifest();
+        var options = new DownloadOptions
+        {
+            VideoFilter = DownloadCommands.BuildVideoFilter(null, 137),
+            AudioFilter = DownloadCommands.BuildAudioFilter(null, 140)
+        };
+
+        var selection = MediaSelection.Select(manifest, options, ffmpegAvailable: true);
+
+        Assert.Equal([137, 140], selection.Streams.Select(s => s.Itag).ToArray());
+    }
+
+    private static StreamManifest CreateSampleManifest() => new(
+        [],
+        [
+            new VideoStreamInfo(399, "https://example.invalid/399", "mp4", "video/mp4; codecs=\"av01.0.08M.08\"", 2_000_000, null, "av01.0.08M.08", 1920, 1080, 30, "1080p", "av01.0.08M.08"),
+            new VideoStreamInfo(248, "https://example.invalid/248", "webm", "video/webm; codecs=\"vp09.00.40.08\"", 2_500_000, null, "vp09.00.40.08", 1920, 1080, 30, "1080p", "vp09.00.40.08"),
+            new VideoStreamInfo(137, "https://example.invalid/137", "mp4", "video/mp4; codecs=\"avc1.640028\"", 3_000_000, null, "avc1.640028", 1920, 1080, 30, "1080p", "avc1.640028")
+        ],
+        [
+            new AudioStreamInfo(251, "https://example.invalid/251", "webm", "audio/webm; codecs=\"opus\"", 160_000, null, "opus", "opus", 48000, 2, "AUDIO_QUALITY_MEDIUM"),
+            new AudioStreamInfo(140, "https://example.invalid/140", "mp4", "audio/mp4; codecs=\"mp4a.40.2\"", 128_000, null, "mp4a.40.2", "mp4a.40.2", 44100, 2, "AUDIO_QUALITY_MEDIUM")
+        ],
+        [],
+        TimeSpan.FromMinutes(3),
+        DateTimeOffset.UtcNow.AddHours(1),
+        "test-agent");
 
     [Theory]
     [InlineData("--json")]
