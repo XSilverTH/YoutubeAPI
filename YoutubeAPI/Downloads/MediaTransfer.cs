@@ -56,9 +56,8 @@ internal sealed class MediaTransfer(HttpClient http, TimeProvider clock, int ran
 
             try
             {
-                long? requestedEnd = expectedTotal is long known && (offset > 0 || known > rangeWindowBytes)
-                    ? offset + Math.Min(known - offset, rangeWindowBytes) - 1
-                    : null;
+                var remaining = (expectedTotal ?? long.MaxValue) - offset;
+                var requestedEnd = offset + Math.Min(remaining, rangeWindowBytes) - 1;
                 var chunk = await SendRequestAsync(partPath, stream, manifest, expectedTotal, offset, requestedEnd,
                     buffer ??= new byte[81920], progress, token).ConfigureAwait(false);
                 expectedTotal ??= chunk.Total;
@@ -92,7 +91,7 @@ internal sealed class MediaTransfer(HttpClient http, TimeProvider clock, int ran
         StreamManifest manifest,
         long? expectedTotal,
         long offset,
-        long? requestedEnd,
+        long requestedEnd,
         byte[] buffer,
         Action<long, long?> progress,
         CancellationToken token)
@@ -100,8 +99,8 @@ internal sealed class MediaTransfer(HttpClient http, TimeProvider clock, int ran
         using var request = new HttpRequestMessage(HttpMethod.Get, stream.Url);
         if (!string.IsNullOrEmpty(manifest.UserAgent))
             request.Headers.UserAgent.ParseAdd(manifest.UserAgent);
-        if (offset > 0 || requestedEnd is not null)
-            request.Headers.Range = new RangeHeaderValue(offset, requestedEnd);
+        // Keep small tracks on the same bounded CDN path as large ones.
+        request.Headers.Range = new RangeHeaderValue(offset, requestedEnd);
         request.Headers.AcceptEncoding.ParseAdd("identity");
 
         using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
@@ -130,8 +129,7 @@ internal sealed class MediaTransfer(HttpClient http, TimeProvider clock, int ran
         if (partial)
         {
             if (rangeHeader is null || rangeHeader.Unit != "bytes" || rangeHeader.From != offset || rangeHeader.To is null ||
-                rangeHeader.Length is null || rangeHeader.To >= rangeHeader.Length ||
-                (requestedEnd is long requested && rangeHeader.To > requested))
+                rangeHeader.Length is null || rangeHeader.To >= rangeHeader.Length || rangeHeader.To > requestedEnd)
                 throw new InvalidDataException("The server returned an invalid Content-Range for the partial file.");
             if (expectedTotal is long known && rangeHeader.Length != known)
                 throw new InvalidDataException("The representation length changed while resuming the download.");

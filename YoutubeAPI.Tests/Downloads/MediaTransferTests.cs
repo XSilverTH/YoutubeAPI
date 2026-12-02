@@ -182,6 +182,52 @@ public sealed class MediaTransferTests
         finally { Directory.Delete(Path.GetDirectoryName(path)!, recursive: true); }
     }
 
+    [Fact]
+    public async Task SmallAudioStartsWithBoundedRange()
+    {
+        var path = TemporaryPath();
+        try
+        {
+            string? range = null;
+            var handler = new DelegateHandler(request =>
+            {
+                range = request.Headers.Range?.ToString();
+                var response = Response(HttpStatusCode.PartialContent, [1, 2, 3]);
+                response.Content.Headers.ContentRange = new ContentRangeHeaderValue(0, 2, 3);
+                return response;
+            });
+            var audio = new AudioStreamInfo(251, "https://example.test/audio", "webm", "audio/webm", 1,
+                3, "opus", "opus", 48000, 2, null);
+            await Transfer(handler).DownloadAsync(path, audio, Manifest(), _ => Task.FromResult(Manifest()), (_, _) => { }, 0, CancellationToken.None);
+            Assert.Equal("bytes=0-2", range);
+            Assert.Equal(new byte[] { 1, 2, 3 }, await File.ReadAllBytesAsync(path));
+        }
+        finally { Directory.Delete(Path.GetDirectoryName(path)!, recursive: true); }
+    }
+
+    [Fact]
+    public async Task UnknownLengthStartsBoundedAndLearnsTotalFromPartialResponse()
+    {
+        var path = TemporaryPath();
+        try
+        {
+            string? range = null;
+            var handler = new DelegateHandler(request =>
+            {
+                range = request.Headers.Range?.ToString();
+                var response = Response(HttpStatusCode.PartialContent, [1, 2, 3, 4]);
+                response.Content.Headers.ContentRange = new ContentRangeHeaderValue(0, 3, 4);
+                return response;
+            });
+            var unknown = new VideoStreamInfo(137, "https://example.test/media", "mp4", "video/mp4", 1, null, "avc1", 1, 1, 30, "1p", "avc1");
+            await Transfer(handler).DownloadAsync(path, unknown, Manifest(), _ => Task.FromResult(Manifest()), (_, _) => { }, 0, CancellationToken.None);
+            Assert.Equal("bytes=0-8388607", range);
+            Assert.Equal(new byte[] { 1, 2, 3, 4 }, await File.ReadAllBytesAsync(path));
+        }
+        finally { Directory.Delete(Path.GetDirectoryName(path)!, recursive: true); }
+    }
+    
+
     private static VideoStreamInfo SizedStream(long length) => new(137, "https://example.test/media", "mp4", "video/mp4", 1, length, "avc1", 1, 1, 30, "1p", "avc1");
 
     [Fact]
