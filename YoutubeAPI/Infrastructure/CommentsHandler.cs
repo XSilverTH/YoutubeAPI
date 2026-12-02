@@ -29,7 +29,7 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
 
         var initialCommentsToken = FindInitialCommentsToken(nextRoot);
         if (string.IsNullOrEmpty(initialCommentsToken))
-            return new Page<CommentThread, CommentThreadsContinuation>([], null);
+            return ModelBinding.AttachPage(session.Owner, new Page<CommentThread, CommentThreadsContinuation>([], null));
 
         // Fetch comments section
         using var commentsDoc = await session.PostInnerTubeAsync(
@@ -41,18 +41,18 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
         CacheCreateCommentParams(videoId.Value, commentsRoot);
 
         // If Newest sort requested, check if sort menu has a specific continuation token for Newest
-        if (sort != CommentSort.Newest) return ParseCommentThreadsResponse(commentsRoot, videoId.Value, sort);
+        if (sort != CommentSort.Newest) return ModelBinding.AttachPage(session.Owner, ParseCommentThreadsResponse(commentsRoot, videoId.Value, sort));
 
         // {
         var newestToken = FindSortContinuationToken(commentsRoot, "Newest");
         if (string.IsNullOrEmpty(newestToken))
-            return ParseCommentThreadsResponse(commentsRoot, videoId.Value, sort);
+            return ModelBinding.AttachPage(session.Owner, ParseCommentThreadsResponse(commentsRoot, videoId.Value, sort));
         using var newestDoc = await session.PostInnerTubeAsync(
             "next",
             writer => { writer.WriteString("continuation", newestToken); },
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
-        return ParseCommentThreadsResponse(newestDoc.RootElement, videoId.Value, sort);
+        return ModelBinding.AttachPage(session.Owner, ParseCommentThreadsResponse(newestDoc.RootElement, videoId.Value, sort));
         // }
     }
 
@@ -67,7 +67,7 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
             writer => { writer.WriteString("continuation", continuation.Token); },
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
-        return ParseCommentThreadsResponse(doc.RootElement, continuation.VideoId, continuation.Sort);
+        return ModelBinding.AttachPage(session.Owner, ParseCommentThreadsResponse(doc.RootElement, continuation.VideoId, continuation.Sort));
     }
 
     public async Task<Page<Comment, CommentRepliesContinuation>> GetRepliesPageAsync(
@@ -81,7 +81,7 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
             writer => { writer.WriteString("continuation", continuation.Token); },
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
-        return ParseCommentRepliesResponse(doc.RootElement, continuation.Target);
+        return ModelBinding.AttachPage(session.Owner, ParseCommentRepliesResponse(doc.RootElement, continuation.Target));
     }
 
     public async Task<string> TranslateAsync(
@@ -149,7 +149,7 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
             },
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
-        return ParseCreatedComment(doc.RootElement, text);
+        return ModelBinding.Attach(session.Owner, ParseCreatedComment(doc.RootElement, text));
     }
 
     public async Task<Comment> CreateReplyAsync(
@@ -170,7 +170,7 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
             },
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
-        return ParseCreatedComment(doc.RootElement, text);
+        return ModelBinding.Attach(session.Owner, ParseCreatedComment(doc.RootElement, text));
     }
 
     public async Task<Comment> UpdateCommentAsync(
@@ -191,7 +191,7 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
             },
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
-        return ParseCreatedComment(doc.RootElement, text);
+        return ModelBinding.Attach(session.Owner, ParseCreatedComment(doc.RootElement, text));
     }
 
     private async Task<string?> GetOrFetchCreateCommentParamsAsync(
@@ -308,7 +308,7 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
                 {
                     var thread = ParseCommentThread(ctr, entityMap);
                     if (thread is not null)
-                        return thread.TopLevel;
+                        return thread.TopLevelComment;
                 }
 
                 if (contents.TryGetProperty("commentRenderer", out var cr))
@@ -346,7 +346,7 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
                     {
                         var thread = ParseCommentThread(ctr, entityMap);
                         if (thread is not null)
-                            return thread.TopLevel;
+                            return thread.TopLevelComment;
                     }
                     else if (item.TryGetProperty("commentRenderer", out var cr))
                     {
@@ -784,11 +784,7 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
             isHearted,
             isEdited,
             isLiked,
-            likeAction,
-            unlikeAction,
-            updateAction,
-            deleteAction,
-            replyAction);
+            new CommentActions(likeAction, unlikeAction, updateAction, deleteAction, replyAction));
     }
 
     private static string? ExtractPerformCommentAction(JsonElement endpoint)
@@ -980,11 +976,7 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
             isHearted,
             isEdited,
             isLiked,
-            likeAction,
-            unlikeAction,
-            updateAction,
-            deleteAction,
-            replyAction);
+            new CommentActions(likeAction, unlikeAction, updateAction, deleteAction, replyAction));
     }
 
     internal static string? ExtractCreateReplyParams(JsonElement element, int depth = 0)

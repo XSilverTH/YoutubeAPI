@@ -160,11 +160,11 @@ public static class TableFormatter
         var headers = new[] { "ID", "Author", "Published", "Likes", "Replies", "Text" };
         var rows = items.Select(thread => (IReadOnlyList<string>)
         [
-            thread.TopLevel.Id.Value, thread.TopLevel.Author.Name, thread.TopLevel.PublishedText,
-            thread.TopLevel.LikeCount?.ToString(CultureInfo.InvariantCulture) ?? "0",
+            thread.TopLevelComment.Id.Value, thread.TopLevelComment.Author.Name, thread.TopLevelComment.PublishedText,
+            thread.TopLevelComment.LikeCount?.ToString(CultureInfo.InvariantCulture) ?? "0",
             thread.ReplyCount?.ToString(CultureInfo.InvariantCulture) ??
             thread.Replies.Count.ToString(CultureInfo.InvariantCulture),
-            SanitizeText(thread.TopLevel.Text)
+            SanitizeText(thread.TopLevelComment.Text)
         ]).ToList();
 
         RenderTable(headers, rows, writer);
@@ -275,19 +275,19 @@ public static class TableFormatter
 
     public static void RenderVideo(Video video, TextWriter writer)
     {
-        writer.WriteLine($"ID:           {video.Summary.Id.Value}");
-        writer.WriteLine($"Title:        {video.Summary.Title}");
-        writer.WriteLine($"Channel:      {video.Summary.Channel.Title} ({video.Summary.Channel.Id.Value})");
-        writer.WriteLine($"Duration:     {FormatDuration(video.Summary.Duration)}");
+        writer.WriteLine($"ID:           {video.Id.Value}");
+        writer.WriteLine($"Title:        {video.Title}");
+        writer.WriteLine($"Channel:      {video.Channel.Title} ({video.Channel.Id.Value})");
+        writer.WriteLine($"Duration:     {FormatDuration(video.Duration)}");
         writer.WriteLine(
             $"Upload Date:  {video.UploadDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "-"}");
         writer.WriteLine($"Live State:   {video.LiveState}");
         writer.WriteLine(
-            $"Views:        {video.Summary.Statistics.ViewCount?.ToString(CultureInfo.InvariantCulture) ?? "-"}");
+            $"Views:        {video.Statistics.ViewCount?.ToString(CultureInfo.InvariantCulture) ?? "-"}");
         writer.WriteLine(
-            $"Likes:        {video.Summary.Statistics.LikeCount?.ToString(CultureInfo.InvariantCulture) ?? "-"}");
+            $"Likes:        {video.Statistics.LikeCount?.ToString(CultureInfo.InvariantCulture) ?? "-"}");
         writer.WriteLine(
-            $"Comments:     {video.Summary.Statistics.CommentCount?.ToString(CultureInfo.InvariantCulture) ?? "-"}");
+            $"Comments:     {video.Statistics.CommentCount?.ToString(CultureInfo.InvariantCulture) ?? "-"}");
         writer.WriteLine($"Keywords:     {(video.Keywords.Count > 0 ? string.Join(", ", video.Keywords) : "-")}");
         writer.WriteLine();
         writer.WriteLine("Description:");
@@ -296,12 +296,12 @@ public static class TableFormatter
 
     public static void RenderChannel(Channel channel, TextWriter writer)
     {
-        writer.WriteLine($"ID:           {channel.Summary.Id.Value}");
-        writer.WriteLine($"Title:        {channel.Summary.Title}");
-        writer.WriteLine($"Handle:       {channel.Summary.Handle ?? "-"}");
+        writer.WriteLine($"ID:           {channel.Id.Value}");
+        writer.WriteLine($"Title:        {channel.Title}");
+        writer.WriteLine($"Handle:       {channel.Handle ?? "-"}");
         writer.WriteLine(
-            $"Subscribers:  {channel.Summary.SubscriberCount?.ToString(CultureInfo.InvariantCulture) ?? "-"}");
-        writer.WriteLine($"Verified:     {(channel.Summary.IsVerified ? "Yes" : "No")}");
+            $"Subscribers:  {channel.SubscriberCount?.ToString(CultureInfo.InvariantCulture) ?? "-"}");
+        writer.WriteLine($"Verified:     {(channel.IsVerified ? "Yes" : "No")}");
         writer.WriteLine();
         writer.WriteLine("Description:");
         writer.WriteLine(channel.Description);
@@ -309,10 +309,10 @@ public static class TableFormatter
 
     public static void RenderPlaylist(Playlist playlist, TextWriter writer)
     {
-        writer.WriteLine($"ID:           {playlist.Summary.Id.Value}");
-        writer.WriteLine($"Title:        {playlist.Summary.Title}");
-        writer.WriteLine($"Author:       {playlist.Summary.Author?.Title ?? "-"}");
-        writer.WriteLine($"Item Count:   {playlist.Summary.ItemCount?.ToString(CultureInfo.InvariantCulture) ?? "-"}");
+        writer.WriteLine($"ID:           {playlist.Id.Value}");
+        writer.WriteLine($"Title:        {playlist.Title}");
+        writer.WriteLine($"Author:       {playlist.Author?.Title ?? "-"}");
+        writer.WriteLine($"Item Count:   {playlist.ItemCount?.ToString(CultureInfo.InvariantCulture) ?? "-"}");
         writer.WriteLine($"Privacy:      {playlist.Privacy?.ToString() ?? "-"}");
         if (string.IsNullOrEmpty(playlist.Description)) return;
         writer.WriteLine();

@@ -25,13 +25,14 @@ internal sealed class PlaylistsHandler(InnerTubeSession session) : IYouTubePlayl
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
         var root = doc.RootElement;
-        var summary = ParsePlaylistDetailsHeader(root, playlistId);
-        if (summary == null) throw new ResourceNotFoundException($"Playlist '{playlistId.Value}' was not found.");
+        var playlist = ParsePlaylistDetailsHeader(root, playlistId);
+        if (playlist == null) throw new ResourceNotFoundException($"Playlist '{playlistId.Value}' was not found.");
 
-        var description = ParsePlaylistDescription(root);
-        var privacy = ParsePlaylistPrivacy(root);
-
-        return new Playlist(summary, description, privacy);
+        return ModelBinding.Attach(session.Owner, playlist with
+        {
+            Description = ParsePlaylistDescription(root),
+            Privacy = ParsePlaylistPrivacy(root)
+        });
     }
 
     public async Task<Page<PlaylistItem, PlaylistItemsContinuation>> GetItemsPageAsync(
@@ -47,7 +48,7 @@ internal sealed class PlaylistsHandler(InnerTubeSession session) : IYouTubePlayl
             writer => { writer.WriteString("browseId", browseId); },
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
-        return ParsePlaylistItemsResponse(doc.RootElement, playlistId.Value);
+        return ModelBinding.AttachPage(session.Owner, ParsePlaylistItemsResponse(doc.RootElement, playlistId.Value));
     }
 
     public async Task<Page<PlaylistItem, PlaylistItemsContinuation>> GetItemsPageAsync(
@@ -61,7 +62,7 @@ internal sealed class PlaylistsHandler(InnerTubeSession session) : IYouTubePlayl
             writer => { writer.WriteString("continuation", continuation.Token); },
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
-        return ParsePlaylistItemsResponse(doc.RootElement, continuation.PlaylistId);
+        return ModelBinding.AttachPage(session.Owner, ParsePlaylistItemsResponse(doc.RootElement, continuation.PlaylistId));
     }
 
     public Task<Page<PlaylistSummary, OwnedPlaylistsContinuation>> GetMinePageAsync(
@@ -69,7 +70,7 @@ internal sealed class PlaylistsHandler(InnerTubeSession session) : IYouTubePlayl
     {
         return session.RunBrowseWithProfileIdAsync(
             writer => writer.WriteString("browseId", "FEplaylist_aggregation"),
-            ParseOwnedPlaylistsResponse,
+            (root, profileId) => ModelBinding.AttachPage(session.Owner, ParseOwnedPlaylistsResponse(root, profileId)),
             cancellationToken);
     }
 
@@ -89,7 +90,7 @@ internal sealed class PlaylistsHandler(InnerTubeSession session) : IYouTubePlayl
             writer => writer.WriteString("continuation", continuation.Token),
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
-        return ParseOwnedPlaylistsResponse(doc.RootElement, profileId);
+        return ModelBinding.AttachPage(session.Owner, ParseOwnedPlaylistsResponse(doc.RootElement, profileId));
     }
 
     public async Task<PlaylistId> CreateAsync(CreatePlaylistRequest request, CancellationToken cancellationToken)
@@ -250,7 +251,7 @@ internal sealed class PlaylistsHandler(InnerTubeSession session) : IYouTubePlayl
             $"YouTube returned an ambiguous or unacknowledged response for playlist.delete on playlist '{playlistId}'.");
     }
 
-    private static PlaylistSummary ParsePlaylistDetailsHeader(JsonElement root, PlaylistId playlistId)
+    private static Playlist? ParsePlaylistDetailsHeader(JsonElement root, PlaylistId playlistId)
     {
         var title = string.Empty;
         ChannelSummary? author = null;
@@ -322,13 +323,15 @@ internal sealed class PlaylistsHandler(InnerTubeSession session) : IYouTubePlayl
         if (string.IsNullOrEmpty(title))
             title = "Playlist";
 
-        return new PlaylistSummary(
+        return new Playlist(
             playlistId,
             title,
             new Uri($"https://www.youtube.com/playlist?list={playlistId}"),
             author,
             itemCount,
-            thumbnails);
+            thumbnails,
+            null,
+            null);
     }
 
     private static string? ParsePlaylistDescription(JsonElement root)
@@ -492,7 +495,7 @@ internal sealed class PlaylistsHandler(InnerTubeSession session) : IYouTubePlayl
                 string.IsNullOrEmpty(title) ? videoSummary?.Title ?? "Video" : title,
                 isPlayable);
         videoSummary = summary;
-        playbackProgress = InnerTubeElement.ParsePlaybackProgress(pvr);
+        playbackProgress = summary.PlaybackProgress;
         isPlayable = true;
 
         return new PlaylistItem(

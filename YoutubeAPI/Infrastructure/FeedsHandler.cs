@@ -18,7 +18,7 @@ internal sealed class FeedsHandler(InnerTubeSession session) : IYouTubeFeedsHand
             cancellationToken: cancellationToken).ConfigureAwait(false);
         RejectExplicitlyLoggedOutHomeResponse(doc.RootElement);
 
-        return ParseHomeFeedResponse(doc.RootElement);
+        return ModelBinding.AttachPage(session.Owner, ParseHomeFeedResponse(doc.RootElement));
     }
 
     public async Task<Page<FeedItem, HomeContinuation>> GetHomePageAsync(
@@ -33,7 +33,7 @@ internal sealed class FeedsHandler(InnerTubeSession session) : IYouTubeFeedsHand
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
         RejectExplicitlyLoggedOutHomeResponse(doc.RootElement);
-        return ParseHomeFeedResponse(doc.RootElement);
+        return ModelBinding.AttachPage(session.Owner, ParseHomeFeedResponse(doc.RootElement));
     }
 
     private void RejectExplicitlyLoggedOutHomeResponse(JsonElement root)
@@ -49,7 +49,8 @@ internal sealed class FeedsHandler(InnerTubeSession session) : IYouTubeFeedsHand
     {
         return session.RunBrowseWithProfileIdAsync(
             writer => { writer.WriteString("browseId", "FEsubscriptions"); },
-            ParseSubscriptionsResponse,
+            (root, profileId) => ModelBinding.AttachPage(session.Owner,
+                ParseSubscriptionsResponse(root, profileId)),
             cancellationToken);
     }
 
@@ -65,7 +66,8 @@ internal sealed class FeedsHandler(InnerTubeSession session) : IYouTubeFeedsHand
             writer => { writer.WriteString("continuation", continuation.Token); },
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
-        return ParseSubscriptionsResponse(doc.RootElement, continuation.ProfileId);
+        return ModelBinding.AttachPage(session.Owner,
+            ParseSubscriptionsResponse(doc.RootElement, continuation.ProfileId));
     }
 
     public Task<Page<ChannelSummary, SubscribedChannelsContinuation>> GetSubscribedChannelsPageAsync(
@@ -73,7 +75,8 @@ internal sealed class FeedsHandler(InnerTubeSession session) : IYouTubeFeedsHand
     {
         return session.RunBrowseWithProfileIdAsync(
             writer => { writer.WriteString("browseId", "FEchannels"); },
-            ParseSubscribedChannelsResponse,
+            (root, profileId) => ModelBinding.AttachPage(session.Owner,
+                ParseSubscribedChannelsResponse(root, profileId)),
             cancellationToken);
     }
 
@@ -89,14 +92,15 @@ internal sealed class FeedsHandler(InnerTubeSession session) : IYouTubeFeedsHand
             writer => { writer.WriteString("continuation", continuation.Token); },
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
-        return ParseSubscribedChannelsResponse(doc.RootElement, continuation.ProfileId);
+        return ModelBinding.AttachPage(session.Owner,
+            ParseSubscribedChannelsResponse(doc.RootElement, continuation.ProfileId));
     }
 
     public Task<Page<HistoryEntry, HistoryContinuation>> GetHistoryPageAsync(CancellationToken cancellationToken)
     {
         return session.RunBrowseWithProfileIdAsync(
             writer => { writer.WriteString("browseId", "FEhistory"); },
-            ParseHistoryResponse,
+            (root, profileId) => ModelBinding.AttachPage(session.Owner, ParseHistoryResponse(root, profileId)),
             cancellationToken);
     }
 
@@ -112,7 +116,7 @@ internal sealed class FeedsHandler(InnerTubeSession session) : IYouTubeFeedsHand
             writer => { writer.WriteString("continuation", continuation.Token); },
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
-        return ParseHistoryResponse(doc.RootElement, continuation.ProfileId);
+        return ModelBinding.AttachPage(session.Owner, ParseHistoryResponse(doc.RootElement, continuation.ProfileId));
     }
 
     private async Task ValidateContinuationProfileAsync(string? continuationProfileId,
@@ -220,7 +224,7 @@ internal sealed class FeedsHandler(InnerTubeSession session) : IYouTubeFeedsHand
             if (summary != null)
                 items.Add(new VideoFeedItem(summary)
                 {
-                    PlaybackProgress = InnerTubeElement.ParsePlaybackProgress(vr)
+                    PlaybackProgress = summary.PlaybackProgress
                 });
             return;
         }
@@ -231,7 +235,7 @@ internal sealed class FeedsHandler(InnerTubeSession session) : IYouTubeFeedsHand
             if (summary != null)
                 items.Add(new VideoFeedItem(summary)
                 {
-                    PlaybackProgress = InnerTubeElement.ParsePlaybackProgress(gvr)
+                    PlaybackProgress = summary.PlaybackProgress
                 });
             return;
         }
@@ -242,7 +246,7 @@ internal sealed class FeedsHandler(InnerTubeSession session) : IYouTubeFeedsHand
             if (summary != null)
                 items.Add(new VideoFeedItem(summary)
                 {
-                    PlaybackProgress = InnerTubeElement.ParsePlaybackProgress(cvr)
+                    PlaybackProgress = summary.PlaybackProgress
                 });
             return;
         }
@@ -253,7 +257,7 @@ internal sealed class FeedsHandler(InnerTubeSession session) : IYouTubeFeedsHand
             if (summary != null)
                 items.Add(new VideoFeedItem(summary)
                 {
-                    PlaybackProgress = InnerTubeElement.ParsePlaybackProgress(ppvr)
+                    PlaybackProgress = summary.PlaybackProgress
                 });
             return;
         }
@@ -264,7 +268,7 @@ internal sealed class FeedsHandler(InnerTubeSession session) : IYouTubeFeedsHand
             if (summary != null)
                 items.Add(new VideoFeedItem(summary)
                 {
-                    PlaybackProgress = InnerTubeElement.ParsePlaybackProgress(vwcr)
+                    PlaybackProgress = summary.PlaybackProgress
                 });
             return;
         }
@@ -428,7 +432,7 @@ internal sealed class FeedsHandler(InnerTubeSession session) : IYouTubeFeedsHand
                 items.Add(new HistoryEntry(entryId,
                     new VideoFeedItem(summary)
                     {
-                        PlaybackProgress = InnerTubeElement.ParsePlaybackProgress(vr)
+                        PlaybackProgress = summary.PlaybackProgress
                     }));
 
             return;
@@ -444,7 +448,7 @@ internal sealed class FeedsHandler(InnerTubeSession session) : IYouTubeFeedsHand
                 items.Add(new HistoryEntry(entryId,
                     new VideoFeedItem(summary)
                     {
-                        PlaybackProgress = InnerTubeElement.ParsePlaybackProgress(cvr)
+                        PlaybackProgress = summary.PlaybackProgress
                     }));
 
             return;

@@ -1,8 +1,20 @@
+using System.Text.Json.Serialization;
+using YoutubeAPI.Infrastructure;
 using YoutubeAPI.Models.Channels;
 using YoutubeAPI.Models.Common;
 using YoutubeAPI.Models.ValueTypes;
 
 namespace YoutubeAPI.Models.Playlists;
+
+public interface IPlaylist
+{
+    PlaylistId Id { get; }
+    string Title { get; }
+    Uri Url { get; }
+    ChannelSummary? Author { get; }
+    int? ItemCount { get; }
+    IReadOnlyList<Thumbnail> Thumbnails { get; }
+}
 
 /// <summary>
 ///     Represents a concise summary of a YouTube playlist.
@@ -19,4 +31,23 @@ public sealed record PlaylistSummary(
     Uri Url,
     ChannelSummary? Author,
     int? ItemCount,
-    IReadOnlyList<Thumbnail> Thumbnails);
+    IReadOnlyList<Thumbnail> Thumbnails) : IPlaylist
+{
+    [JsonIgnore]
+    internal ModelState<YouTubeClient?> Owner { get; set; }
+
+    public IAsyncEnumerable<PlaylistItem> GetItemsAsync(CancellationToken cancellationToken = default) =>
+        Owner.RequireClient().Playlists.GetItemsAsync(Id, cancellationToken);
+
+    public Task AddVideoAsync(VideoId videoId, CancellationToken cancellationToken = default) =>
+        Owner.RequireClient().Playlists.AddVideoAsync(Id, videoId, cancellationToken);
+
+    public Task AddVideoAsync(string videoId, CancellationToken cancellationToken = default) =>
+        Owner.RequireClient().Playlists.AddVideoAsync(Id, videoId, cancellationToken);
+
+    public Task RemoveItemAsync(PlaylistItemId itemId, CancellationToken cancellationToken = default) =>
+        Owner.RequireClient().Playlists.RemoveItemAsync(Id, itemId, cancellationToken);
+
+    public Task DeleteAsync(CancellationToken cancellationToken = default) =>
+        Owner.RequireClient().Playlists.DeleteAsync(Id, cancellationToken);
+}

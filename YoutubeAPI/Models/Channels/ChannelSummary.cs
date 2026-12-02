@@ -1,7 +1,23 @@
+using System.Text.Json.Serialization;
+using YoutubeAPI.Infrastructure;
 using YoutubeAPI.Models.Common;
+using YoutubeAPI.Models.Enums;
 using YoutubeAPI.Models.ValueTypes;
+using YoutubeAPI.Models.Playlists;
+using YoutubeAPI.Models.Videos;
 
 namespace YoutubeAPI.Models.Channels;
+
+public interface IChannel
+{
+    ChannelId Id { get; }
+    string Title { get; }
+    string? Handle { get; }
+    Uri Url { get; }
+    IReadOnlyList<Thumbnail> Thumbnails { get; }
+    bool IsVerified { get; }
+    long? SubscriberCount { get; }
+}
 
 /// <summary>
 ///     Represents a concise summary of a YouTube channel.
@@ -20,4 +36,22 @@ public sealed record ChannelSummary(
     Uri Url,
     IReadOnlyList<Thumbnail> Thumbnails,
     bool IsVerified,
-    long? SubscriberCount);
+    long? SubscriberCount) : IChannel
+{
+    [JsonIgnore]
+    internal ModelState<YouTubeClient?> Owner { get; set; }
+
+    public IAsyncEnumerable<VideoSummary> GetVideosAsync(
+        ChannelVideoSort sort = ChannelVideoSort.Newest,
+        CancellationToken cancellationToken = default) =>
+        Owner.RequireClient().Channels.GetVideosAsync(ChannelReference.FromId(Id), sort, cancellationToken);
+
+    public IAsyncEnumerable<PlaylistSummary> GetPlaylistsAsync(CancellationToken cancellationToken = default) =>
+        Owner.RequireClient().Channels.GetPlaylistsAsync(ChannelReference.FromId(Id), cancellationToken);
+
+    public Task SubscribeAsync(CancellationToken cancellationToken = default) =>
+        Owner.RequireClient().Channels.SubscribeAsync(ChannelReference.FromId(Id), cancellationToken);
+
+    public Task UnsubscribeAsync(CancellationToken cancellationToken = default) =>
+        Owner.RequireClient().Channels.UnsubscribeAsync(ChannelReference.FromId(Id), cancellationToken);
+}

@@ -38,7 +38,8 @@ internal sealed class SearchHandler(InnerTubeSession session) : IYouTubeSearchHa
             },
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
-        return ParseSearchResponse(doc.RootElement, request.Query, request.Kind);
+        return ModelBinding.AttachPage(session.Owner,
+            ParseSearchResponse(doc.RootElement, request.Query, request.Kind));
     }
 
     public async Task<Page<SearchResult, SearchContinuation>> GetPageAsync(SearchContinuation continuation,
@@ -51,7 +52,8 @@ internal sealed class SearchHandler(InnerTubeSession session) : IYouTubeSearchHa
             writer => { writer.WriteString("continuation", continuation.Token); },
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
-        return ParseSearchResponse(doc.RootElement, continuation.Query, continuation.Kind);
+        return ModelBinding.AttachPage(session.Owner,
+            ParseSearchResponse(doc.RootElement, continuation.Query, continuation.Kind));
     }
 
     internal static Page<SearchResult, SearchContinuation> ParseSearchResponse(JsonElement root, string? query,
@@ -121,46 +123,31 @@ internal sealed class SearchHandler(InnerTubeSession session) : IYouTubeSearchHa
             {
                 var summary = ParseVideoSummary(vr);
                 if (summary != null)
-                    items.Add(new VideoSearchResult(summary)
-                    {
-                        PlaybackProgress = InnerTubeElement.ParsePlaybackProgress(vr)
-                    });
+                    items.Add(new VideoSearchResult(summary) { PlaybackProgress = summary.PlaybackProgress });
             }
             else if (item.TryGetProperty("gridVideoRenderer", out var gvr))
             {
                 var summary = ParseVideoSummary(gvr);
                 if (summary != null)
-                    items.Add(new VideoSearchResult(summary)
-                    {
-                        PlaybackProgress = InnerTubeElement.ParsePlaybackProgress(gvr)
-                    });
+                    items.Add(new VideoSearchResult(summary) { PlaybackProgress = summary.PlaybackProgress });
             }
             else if (item.TryGetProperty("compactVideoRenderer", out var cvr))
             {
                 var summary = ParseVideoSummary(cvr);
                 if (summary != null)
-                    items.Add(new VideoSearchResult(summary)
-                    {
-                        PlaybackProgress = InnerTubeElement.ParsePlaybackProgress(cvr)
-                    });
+                    items.Add(new VideoSearchResult(summary) { PlaybackProgress = summary.PlaybackProgress });
             }
             else if (item.TryGetProperty("playlistPanelVideoRenderer", out var ppvr))
             {
                 var summary = ParseVideoSummary(ppvr);
                 if (summary != null)
-                    items.Add(new VideoSearchResult(summary)
-                    {
-                        PlaybackProgress = InnerTubeElement.ParsePlaybackProgress(ppvr)
-                    });
+                    items.Add(new VideoSearchResult(summary) { PlaybackProgress = summary.PlaybackProgress });
             }
             else if (item.TryGetProperty("videoWithContextRenderer", out var vwcr))
             {
                 var summary = ParseVideoSummary(vwcr);
                 if (summary != null)
-                    items.Add(new VideoSearchResult(summary)
-                    {
-                        PlaybackProgress = InnerTubeElement.ParsePlaybackProgress(vwcr)
-                    });
+                    items.Add(new VideoSearchResult(summary) { PlaybackProgress = summary.PlaybackProgress });
             }
             else if (item.TryGetProperty("channelRenderer", out var cr))
             {
@@ -251,7 +238,11 @@ internal sealed class SearchHandler(InnerTubeSession session) : IYouTubeSearchHa
             string.IsNullOrEmpty(publishedText) ? null : publishedText,
             publishedAt,
             isShort,
-            stats);
+            stats)
+        {
+            PlaybackProgress = InnerTubeElement.ParsePlaybackProgress(vr)
+        };
+
     }
 
     private static string? ExtractChannelId(JsonElement byline)
@@ -386,10 +377,13 @@ internal sealed class SearchHandler(InnerTubeSession session) : IYouTubeSearchHa
                 publication.PublishedText,
                 publication.PublishedAt,
                 isShort,
-                new VideoStatistics(null, null, null));
-            return new VideoSearchResult(summary)
+                new VideoStatistics(null, null, null))
             {
                 PlaybackProgress = InnerTubeElement.ParsePlaybackProgress(lockup)
+            };
+            return new VideoSearchResult(summary)
+            {
+                PlaybackProgress = summary.PlaybackProgress
             };
         }
 

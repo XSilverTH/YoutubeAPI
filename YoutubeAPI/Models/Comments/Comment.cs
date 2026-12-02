@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+using YoutubeAPI.Infrastructure;
 using YoutubeAPI.Models.ValueTypes;
 
 namespace YoutubeAPI.Models.Comments;
@@ -5,21 +7,6 @@ namespace YoutubeAPI.Models.Comments;
 /// <summary>
 ///     Represents a comment on a YouTube video.
 /// </summary>
-/// <param name="Id">The unique comment identifier.</param>
-/// <param name="Author">The author of the comment.</param>
-/// <param name="Text">The raw or formatted comment text.</param>
-/// <param name="PublishedText">The human-readable relative timestamp text (e.g. "2 hours ago").</param>
-/// <param name="PublishedAt">The approximate publication timestamp, or <c>null</c>.</param>
-/// <param name="LikeCount">The number of likes on the comment, or <c>null</c>.</param>
-/// <param name="IsPinned">Whether the comment is pinned by the creator.</param>
-/// <param name="IsHearted">Whether the comment has received a heart from the creator.</param>
-/// <param name="IsEdited">Whether the comment has been edited.</param>
-/// <param name="IsLiked">Whether the comment is liked by the authenticated user.</param>
-/// <param name="LikeAction">The InnerTube action token to like this comment, if available.</param>
-/// <param name="UnlikeAction">The InnerTube action token to unlike this comment, if available.</param>
-/// <param name="UpdateAction">The InnerTube <c>updateCommentParams</c> token to edit this comment, if available.</param>
-/// <param name="DeleteAction">The InnerTube action token to delete this comment, if available.</param>
-/// <param name="ReplyAction">The InnerTube <c>createReplyParams</c> token to reply to this comment, if available.</param>
 public sealed record Comment(
     CommentId Id,
     CommentAuthor Author,
@@ -31,8 +18,62 @@ public sealed record Comment(
     bool IsHearted,
     bool IsEdited,
     bool IsLiked = false,
-    string? LikeAction = null,
-    string? UnlikeAction = null,
-    string? UpdateAction = null,
-    string? DeleteAction = null,
-    string? ReplyAction = null);
+    bool CanReply = false,
+    bool CanEdit = false,
+    bool CanDelete = false,
+    bool CanLike = false)
+{
+    [JsonIgnore]
+    internal ModelState<CommentActions> Actions { get; init; }
+
+    [JsonIgnore]
+    internal ModelState<YouTubeClient?> Owner { get; set; }
+
+    internal Comment(
+        CommentId id,
+        CommentAuthor author,
+        string text,
+        string publishedText,
+        DateTimeOffset? publishedAt,
+        long? likeCount,
+        bool isPinned,
+        bool isHearted,
+        bool isEdited,
+        bool isLiked,
+        CommentActions actions)
+        : this(id, author, text, publishedText, publishedAt, likeCount, isPinned, isHearted, isEdited, isLiked,
+            !string.IsNullOrWhiteSpace(actions.Reply),
+            !string.IsNullOrWhiteSpace(actions.Edit),
+            !string.IsNullOrWhiteSpace(actions.Delete),
+            !string.IsNullOrWhiteSpace(isLiked ? actions.Unlike : actions.Like))
+    {
+        Actions = new ModelState<CommentActions>(actions);
+    }
+
+    public Task<Comment> ReplyAsync(string text, CancellationToken cancellationToken = default) =>
+        Owner.RequireClient().Videos.Comments.ReplyAsync(this, text, cancellationToken);
+
+    public Task<Comment> EditAsync(string text, CancellationToken cancellationToken = default) =>
+        Owner.RequireClient().Videos.Comments.EditAsync(this, text, cancellationToken);
+
+    public Task DeleteAsync(CancellationToken cancellationToken = default) =>
+        Owner.RequireClient().Videos.Comments.DeleteAsync(this, cancellationToken);
+
+    public Task LikeAsync(CancellationToken cancellationToken = default) =>
+        Owner.RequireClient().Videos.Comments.LikeAsync(this, cancellationToken);
+
+    public Task UnlikeAsync(CancellationToken cancellationToken = default) =>
+        Owner.RequireClient().Videos.Comments.UnlikeAsync(this, cancellationToken);
+
+    public Task<string> TranslateAsync(
+        string? targetLanguage = null,
+        CancellationToken cancellationToken = default) =>
+        Owner.RequireClient().Videos.Comments.TranslateAsync(this, targetLanguage, cancellationToken);
+}
+
+internal readonly record struct CommentActions(
+    string? Like,
+    string? Unlike,
+    string? Edit,
+    string? Delete,
+    string? Reply);

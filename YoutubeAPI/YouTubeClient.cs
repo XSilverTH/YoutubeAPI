@@ -34,6 +34,7 @@ public sealed class YouTubeClient : IDisposable
     private YouTubeClient(InnerTubeSession session)
     {
         _session = session;
+        _session.Owner = this;
 
         var videosHandler = new VideosHandler(_session);
         var searchHandler = new SearchHandler(_session);
@@ -77,6 +78,12 @@ public sealed class YouTubeClient : IDisposable
     ///     Gets the account management operations client.
     /// </summary>
     public IAccountClient Account { get; }
+
+
+    internal void ThrowIfDisposed()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+    }
 
 
     /// <summary>

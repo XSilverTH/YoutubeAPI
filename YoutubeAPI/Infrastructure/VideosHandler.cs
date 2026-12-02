@@ -93,7 +93,13 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
                             title.Contains("#short", StringComparison.OrdinalIgnoreCase) ||
                             keywords.Any(k => k.Contains("shorts", StringComparison.OrdinalIgnoreCase))));
 
-            var summary = new VideoSummary(
+            var description = playerData?.Description ?? nextData?.Description ?? string.Empty;
+            var uploadDate = playerData?.UploadDate ?? nextData?.UploadDate;
+            var liveState = playerData is { LiveState: not LiveBroadcastState.None }
+                ? playerData.LiveState
+                : nextData?.LiveState ?? LiveBroadcastState.None;
+
+            var video = new Video(
                 videoId,
                 title,
                 channelSummary,
@@ -103,16 +109,7 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
                 nextData?.PublishedText,
                 playerData?.PublishedAt ?? nextData?.PublishedAt,
                 isShort,
-                stats);
-
-            var description = playerData?.Description ?? nextData?.Description ?? string.Empty;
-            var uploadDate = playerData?.UploadDate ?? nextData?.UploadDate;
-            var liveState = playerData is { LiveState: not LiveBroadcastState.None }
-                ? playerData.LiveState
-                : nextData?.LiveState ?? LiveBroadcastState.None;
-
-            return new Video(
-                summary,
+                stats,
                 description,
                 keywords,
                 uploadDate,
@@ -121,6 +118,8 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
                 PlaybackProgress = nextData?.PlaybackProgress,
                 PlaybackTracking = playerData?.PlaybackTracking
             };
+
+            return ModelBinding.Attach(session.Owner, video);
         }
         catch (OperationCanceledException)
         {

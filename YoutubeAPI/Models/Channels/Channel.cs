@@ -1,14 +1,50 @@
+using System.Text.Json.Serialization;
+using YoutubeAPI.Infrastructure;
 using YoutubeAPI.Models.Common;
+using YoutubeAPI.Models.Enums;
+using YoutubeAPI.Models.ValueTypes;
+using YoutubeAPI.Models.Playlists;
+using YoutubeAPI.Models.Videos;
 
 namespace YoutubeAPI.Models.Channels;
 
 /// <summary>
 ///     Represents full metadata for a YouTube channel including description and banners.
 /// </summary>
-/// <param name="Summary">The core summary information for the channel.</param>
+/// <param name="Id">The unique channel identifier.</param>
+/// <param name="Title">The title/name of the channel.</param>
+/// <param name="Handle">The channel handle (e.g. "@username"), or <c>null</c> if not set.</param>
+/// <param name="Url">The canonical URL to the channel page.</param>
+/// <param name="Thumbnails">The available channel avatars/thumbnails.</param>
+/// <param name="IsVerified">Whether the channel has a verification badge.</param>
+/// <param name="SubscriberCount">The approximate subscriber count, or <c>null</c> if hidden.</param>
 /// <param name="Description">The full textual channel description.</param>
 /// <param name="Banners">The available channel banner images across resolutions.</param>
 public sealed record Channel(
-    ChannelSummary Summary,
+    ChannelId Id,
+    string Title,
+    string? Handle,
+    Uri Url,
+    IReadOnlyList<Thumbnail> Thumbnails,
+    bool IsVerified,
+    long? SubscriberCount,
     string Description,
-    IReadOnlyList<Thumbnail> Banners);
+    IReadOnlyList<Thumbnail> Banners) : IChannel
+{
+    [JsonIgnore]
+    internal ModelState<YouTubeClient?> Owner { get; set; }
+
+    public IAsyncEnumerable<VideoSummary> GetVideosAsync(
+        ChannelVideoSort sort = ChannelVideoSort.Newest,
+        CancellationToken cancellationToken = default) =>
+        Owner.RequireClient().Channels.GetVideosAsync(ChannelReference.FromId(Id), sort, cancellationToken);
+
+    public IAsyncEnumerable<PlaylistSummary> GetPlaylistsAsync(CancellationToken cancellationToken = default) =>
+        Owner.RequireClient().Channels.GetPlaylistsAsync(ChannelReference.FromId(Id), cancellationToken);
+
+    public Task SubscribeAsync(CancellationToken cancellationToken = default) =>
+        Owner.RequireClient().Channels.SubscribeAsync(ChannelReference.FromId(Id), cancellationToken);
+
+    public Task UnsubscribeAsync(CancellationToken cancellationToken = default) =>
+        Owner.RequireClient().Channels.UnsubscribeAsync(ChannelReference.FromId(Id), cancellationToken);
+}

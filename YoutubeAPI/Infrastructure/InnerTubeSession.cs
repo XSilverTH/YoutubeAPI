@@ -22,6 +22,8 @@ namespace YoutubeAPI.Infrastructure;
 
 internal sealed partial class InnerTubeSession : IDisposable
 {
+    internal YouTubeClient? Owner { get; set; }
+
     private const string DefaultApiKey = "AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8";
     private const string DefaultClientVersion = "2.20260828.01.00";
 
@@ -1120,8 +1122,8 @@ internal sealed partial class InnerTubeSession : IDisposable
 
     public void CacheChannel(Channel channel)
     {
-        _channelMetadataCache.Set(channel.Summary.Id.Value, channel, Options.TimeProvider);
-        TryCacheChannelId(channel.Summary.Handle, channel.Summary.Id);
+        _channelMetadataCache.Set(channel.Id.Value, channel, Options.TimeProvider);
+        TryCacheChannelId(channel.Handle, channel.Id);
     }
 
     private async Task<ChannelId> ResolveChannelIdFromHtmlAsync(

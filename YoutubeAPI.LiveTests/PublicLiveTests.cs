@@ -17,12 +17,12 @@ public class PublicLiveTests
         using var client = new YouTubeClient();
         var video = await client.Videos.GetAsync(new VideoId(LiveTestEnvironment.KnownPublicVideoId));
         Assert.NotNull(video);
-        Assert.Equal(LiveTestEnvironment.KnownPublicVideoId, video.Summary.Id.Value);
-        Assert.False(string.IsNullOrWhiteSpace(video.Summary.Title));
-        Assert.NotNull(video.Summary.Channel);
-        Assert.False(string.IsNullOrWhiteSpace(video.Summary.Channel.Title));
-        Assert.NotNull(video.Summary.Duration);
-        Assert.NotEmpty(video.Summary.Thumbnails);
+        Assert.Equal(LiveTestEnvironment.KnownPublicVideoId, video.Id.Value);
+        Assert.False(string.IsNullOrWhiteSpace(video.Title));
+        Assert.NotNull(video.Channel);
+        Assert.False(string.IsNullOrWhiteSpace(video.Channel.Title));
+        Assert.NotNull(video.Duration);
+        Assert.NotEmpty(video.Thumbnails);
     }
 
     [Fact]
@@ -84,8 +84,8 @@ public class PublicLiveTests
         using var client = new YouTubeClient();
         var channel = await client.Channels.GetAsync(ChannelReference.Parse(LiveTestEnvironment.KnownChannelReference));
         Assert.NotNull(channel);
-        Assert.False(string.IsNullOrWhiteSpace(channel.Summary.Title));
-        Assert.NotNull(channel.Summary.Url);
+        Assert.False(string.IsNullOrWhiteSpace(channel.Title));
+        Assert.NotNull(channel.Url);
     }
 
     [Fact]
@@ -141,8 +141,8 @@ public class PublicLiveTests
         using var client = new YouTubeClient();
         var playlist = await client.Playlists.GetAsync(new PlaylistId(LiveTestEnvironment.KnownPlaylistId));
         Assert.NotNull(playlist);
-        Assert.False(string.IsNullOrWhiteSpace(playlist.Summary.Title));
-        Assert.NotNull(playlist.Summary.Url);
+        Assert.False(string.IsNullOrWhiteSpace(playlist.Title));
+        Assert.NotNull(playlist.Url);
     }
 
     [Fact]
@@ -183,9 +183,9 @@ public class PublicLiveTests
         Assert.NotEmpty(page.Items);
 
         var firstThread = page.Items[0];
-        Assert.NotNull(firstThread.TopLevel);
-        Assert.False(string.IsNullOrWhiteSpace(firstThread.TopLevel.Text));
-        Assert.NotNull(firstThread.TopLevel.Author);
+        Assert.NotNull(firstThread.TopLevelComment);
+        Assert.False(string.IsNullOrWhiteSpace(firstThread.TopLevelComment.Text));
+        Assert.NotNull(firstThread.TopLevelComment.Author);
 
         if (firstThread.NextReplies != null)
         {

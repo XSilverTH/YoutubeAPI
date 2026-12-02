@@ -31,8 +31,18 @@ internal sealed class ChannelsHandler(InnerTubeSession session) : IYouTubeChanne
         var description = ParseChannelDescription(root);
         var banners = ParseChannelBanners(root);
 
-        var result = new Channel(channelSummary, description, banners);
-        if (result.Summary.Id.Value != "UC0000000000000000000000")
+        var result = new Channel(
+            channelSummary.Id,
+            channelSummary.Title,
+            channelSummary.Handle,
+            channelSummary.Url,
+            channelSummary.Thumbnails,
+            channelSummary.IsVerified,
+            channelSummary.SubscriberCount,
+            description,
+            banners);
+        ModelBinding.Attach(session.Owner, result);
+        if (result.Id.Value != "UC0000000000000000000000")
             session.CacheChannel(result);
 
         return result;
@@ -57,7 +67,8 @@ internal sealed class ChannelsHandler(InnerTubeSession session) : IYouTubeChanne
         var root = doc.RootElement;
         TryCacheChannelFromBrowse(root, channel, resolvedChannelId);
 
-        if (sort == ChannelVideoSort.Newest) return ParseChannelVideosResponse(root, browseId, sort);
+        if (sort == ChannelVideoSort.Newest)
+            return ModelBinding.AttachPage(session.Owner, ParseChannelVideosResponse(root, browseId, sort));
         {
             var sortTarget = sort == ChannelVideoSort.Popular ? "Popular" : "Oldest";
             var sortContinuationToken = FindSortContinuationToken(root, sortTarget);
@@ -68,7 +79,7 @@ internal sealed class ChannelsHandler(InnerTubeSession session) : IYouTubeChanne
                 "browse",
                 writer => writer.WriteString("continuation", sortContinuationToken),
                 cancellationToken: cancellationToken).ConfigureAwait(false);
-            return ParseChannelVideosResponse(sortedDoc.RootElement, browseId, sort);
+            return ModelBinding.AttachPage(session.Owner, ParseChannelVideosResponse(sortedDoc.RootElement, browseId, sort));
         }
     }
 
@@ -86,7 +97,17 @@ internal sealed class ChannelsHandler(InnerTubeSession session) : IYouTubeChanne
         if (channelRef.Value.StartsWith('@') && string.IsNullOrEmpty(summary.Handle))
             summary = summary with { Handle = channelRef.Value };
 
-        var channel = new Channel(summary, ParseChannelDescription(root), ParseChannelBanners(root));
+        var channel = new Channel(
+            summary.Id,
+            summary.Title,
+            summary.Handle,
+            summary.Url,
+            summary.Thumbnails,
+            summary.IsVerified,
+            summary.SubscriberCount,
+            ParseChannelDescription(root),
+            ParseChannelBanners(root));
+        ModelBinding.Attach(session.Owner, channel);
         session.CacheChannel(channel);
     }
 
@@ -101,7 +122,7 @@ internal sealed class ChannelsHandler(InnerTubeSession session) : IYouTubeChanne
             writer => { writer.WriteString("continuation", continuation.Token); },
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
-        return ParseChannelVideosResponse(doc.RootElement, continuation.Channel, continuation.Sort);
+        return ModelBinding.AttachPage(session.Owner, ParseChannelVideosResponse(doc.RootElement, continuation.Channel, continuation.Sort));
     }
 
     public async Task<Page<PlaylistSummary, ChannelPlaylistsContinuation>> GetPlaylistsPageAsync(
@@ -118,7 +139,7 @@ internal sealed class ChannelsHandler(InnerTubeSession session) : IYouTubeChanne
             },
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
-        return ParseChannelPlaylistsResponse(doc.RootElement, resolvedChannelId.Value);
+        return ModelBinding.AttachPage(session.Owner, ParseChannelPlaylistsResponse(doc.RootElement, resolvedChannelId.Value));
     }
 
     public async Task<Page<PlaylistSummary, ChannelPlaylistsContinuation>> GetPlaylistsPageAsync(
@@ -132,7 +153,7 @@ internal sealed class ChannelsHandler(InnerTubeSession session) : IYouTubeChanne
             writer => { writer.WriteString("continuation", continuation.Token); },
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
-        return ParseChannelPlaylistsResponse(doc.RootElement, continuation.Channel);
+        return ModelBinding.AttachPage(session.Owner, ParseChannelPlaylistsResponse(doc.RootElement, continuation.Channel));
     }
 
     internal static ChannelSummary ParseChannelHeader(JsonElement root, ChannelReference channelRef)
@@ -291,11 +312,10 @@ internal sealed class ChannelsHandler(InnerTubeSession session) : IYouTubeChanne
         ChannelVideoSort sort)
     {
         var items = new List<VideoSummary>();
-        var playbackProgress = new Dictionary<VideoId, VideoPlaybackProgress>();
         string? continuationToken = null;
         string? trackingParams = null;
 
-        CollectVideos(root, items, playbackProgress, ref continuationToken, ref trackingParams);
+        CollectVideos(root, items, ref continuationToken, ref trackingParams);
 
         if (ChannelId.TryParse(channelRef, out var fallbackId))
         {
@@ -317,10 +337,8 @@ internal sealed class ChannelsHandler(InnerTubeSession session) : IYouTubeChanne
             ? new ChannelVideosContinuation(continuationToken, channelRef, sort, trackingParams)
             : null;
 
-        return new Page<VideoSummary, ChannelVideosContinuation>(items, next)
-        {
-            PlaybackProgress = playbackProgress.Count == 0 ? null : playbackProgress
-        };
+        return new Page<VideoSummary, ChannelVideosContinuation>(items, next);
+
     }
 
     private static Page<PlaylistSummary, ChannelPlaylistsContinuation> ParseChannelPlaylistsResponse(
@@ -343,14 +361,13 @@ internal sealed class ChannelsHandler(InnerTubeSession session) : IYouTubeChanne
     private static void CollectVideos(
         JsonElement element,
         List<VideoSummary> items,
-        Dictionary<VideoId, VideoPlaybackProgress> playbackProgress,
         ref string? continuationToken,
         ref string? trackingParams)
     {
         if (element.ValueKind == JsonValueKind.Array)
         {
             foreach (var item in element.EnumerateArray())
-                CollectVideos(item, items, playbackProgress, ref continuationToken, ref trackingParams);
+                CollectVideos(item, items, ref continuationToken, ref trackingParams);
             return;
         }
 
@@ -369,7 +386,7 @@ internal sealed class ChannelsHandler(InnerTubeSession session) : IYouTubeChanne
         {
             var summary = SearchHandler.ParseVideoSummary(vr);
             if (summary != null)
-                AddVideo(summary, InnerTubeElement.ParsePlaybackProgress(vr), items, playbackProgress);
+                items.Add(summary);
             return;
         }
 
@@ -377,7 +394,7 @@ internal sealed class ChannelsHandler(InnerTubeSession session) : IYouTubeChanne
         {
             var summary = SearchHandler.ParseVideoSummary(gvr);
             if (summary != null)
-                AddVideo(summary, InnerTubeElement.ParsePlaybackProgress(gvr), items, playbackProgress);
+                items.Add(summary);
             return;
         }
 
@@ -385,7 +402,7 @@ internal sealed class ChannelsHandler(InnerTubeSession session) : IYouTubeChanne
         {
             var summary = SearchHandler.ParseVideoSummary(cvr);
             if (summary != null)
-                AddVideo(summary, InnerTubeElement.ParsePlaybackProgress(cvr), items, playbackProgress);
+                items.Add(summary);
             return;
         }
 
@@ -393,7 +410,7 @@ internal sealed class ChannelsHandler(InnerTubeSession session) : IYouTubeChanne
         {
             var summary = SearchHandler.ParseVideoSummary(ppvr);
             if (summary != null)
-                AddVideo(summary, InnerTubeElement.ParsePlaybackProgress(ppvr), items, playbackProgress);
+                items.Add(summary);
             return;
         }
 
@@ -401,7 +418,7 @@ internal sealed class ChannelsHandler(InnerTubeSession session) : IYouTubeChanne
         {
             var summary = SearchHandler.ParseVideoSummary(vwcr);
             if (summary != null)
-                AddVideo(summary, InnerTubeElement.ParsePlaybackProgress(vwcr), items, playbackProgress);
+                items.Add(summary);
             return;
         }
 
@@ -409,48 +426,38 @@ internal sealed class ChannelsHandler(InnerTubeSession session) : IYouTubeChanne
         {
             var res = SearchHandler.ParseLockupViewModel(lockup);
             if (res is VideoSearchResult vsr)
-                AddVideo(vsr.Video, vsr.PlaybackProgress, items, playbackProgress);
+                items.Add(vsr.Video);
             return;
         }
 
         if (element.TryGetProperty("contents", out var contents))
-            CollectVideos(contents, items, playbackProgress, ref continuationToken, ref trackingParams);
+            CollectVideos(contents, items, ref continuationToken, ref trackingParams);
         if (element.TryGetProperty("items", out var listItems))
-            CollectVideos(listItems, items, playbackProgress, ref continuationToken, ref trackingParams);
+            CollectVideos(listItems, items, ref continuationToken, ref trackingParams);
         if (element.TryGetProperty("richItemRenderer", out var rir) && rir.TryGetProperty("content", out var rc))
-            CollectVideos(rc, items, playbackProgress, ref continuationToken, ref trackingParams);
+            CollectVideos(rc, items, ref continuationToken, ref trackingParams);
         if (element.TryGetProperty("tabRenderer", out var tr) && tr.TryGetProperty("content", out var tc))
-            CollectVideos(tc, items, playbackProgress, ref continuationToken, ref trackingParams);
+            CollectVideos(tc, items, ref continuationToken, ref trackingParams);
         if (element.TryGetProperty("twoColumnBrowseResultsRenderer", out var tcbrr))
-            CollectVideos(tcbrr, items, playbackProgress, ref continuationToken, ref trackingParams);
+            CollectVideos(tcbrr, items, ref continuationToken, ref trackingParams);
         if (element.TryGetProperty("tabs", out var tabs))
-            CollectVideos(tabs, items, playbackProgress, ref continuationToken, ref trackingParams);
+            CollectVideos(tabs, items, ref continuationToken, ref trackingParams);
         if (element.TryGetProperty("richGridRenderer", out var rgr))
-            CollectVideos(rgr, items, playbackProgress, ref continuationToken, ref trackingParams);
+            CollectVideos(rgr, items, ref continuationToken, ref trackingParams);
         if (element.TryGetProperty("sectionListRenderer", out var slr))
-            CollectVideos(slr, items, playbackProgress, ref continuationToken, ref trackingParams);
+            CollectVideos(slr, items, ref continuationToken, ref trackingParams);
         if (element.TryGetProperty("itemSectionRenderer", out var isr))
-            CollectVideos(isr, items, playbackProgress, ref continuationToken, ref trackingParams);
+            CollectVideos(isr, items, ref continuationToken, ref trackingParams);
         if (element.TryGetProperty("onResponseReceivedActions", out var actions))
-            CollectVideos(actions, items, playbackProgress, ref continuationToken, ref trackingParams);
+            CollectVideos(actions, items, ref continuationToken, ref trackingParams);
         if (element.TryGetProperty("appendContinuationItemsAction", out var acia))
-            CollectVideos(acia, items, playbackProgress, ref continuationToken, ref trackingParams);
+            CollectVideos(acia, items, ref continuationToken, ref trackingParams);
         if (element.TryGetProperty("reloadContinuationItemsCommand", out var rcic))
-            CollectVideos(rcic, items, playbackProgress, ref continuationToken, ref trackingParams);
+            CollectVideos(rcic, items, ref continuationToken, ref trackingParams);
         if (element.TryGetProperty("continuationItems", out var ci))
-            CollectVideos(ci, items, playbackProgress, ref continuationToken, ref trackingParams);
+            CollectVideos(ci, items, ref continuationToken, ref trackingParams);
     }
 
-    private static void AddVideo(
-        VideoSummary summary,
-        VideoPlaybackProgress? progress,
-        List<VideoSummary> items,
-        Dictionary<VideoId, VideoPlaybackProgress> playbackProgress)
-    {
-        items.Add(summary);
-        if (progress != null)
-            playbackProgress[summary.Id] = progress;
-    }
 
     private static void CollectPlaylists(JsonElement element, List<PlaylistSummary> items,
         ref string? continuationToken, ref string? trackingParams)

@@ -474,10 +474,82 @@ public class SessionTests
         var channel = await channels.GetAsync(handleRef, CancellationToken.None);
 
         Assert.NotNull(videosPage);
-        Assert.Equal("Creator Channel", channel.Summary.Title);
-        Assert.Equal("UC1234567890123456789012", channel.Summary.Id.Value);
+        Assert.Equal("Creator Channel", channel.Title);
+        Assert.Equal("UC1234567890123456789012", channel.Id.Value);
         Assert.Equal(1, handler.Count("GET /@creator"));
         Assert.Equal(1, handler.Count("browse"));
+    }
+
+    [Fact]
+    public async Task PublicChannelVideoMethodsExposeRendererPlaybackProgressOnEachItem()
+    {
+        using var httpClient = new HttpClient(new ChannelVideosProgressHandler());
+        using var client = new YouTubeClient(httpClient);
+
+        var page = await client.Channels.GetVideosPageAsync("UC1234567890123456789012");
+        var videos = new List<Models.Videos.VideoSummary>();
+        await foreach (var video in client.Channels.GetVideosAsync("UC1234567890123456789012"))
+            videos.Add(video);
+
+        var pageVideo = Assert.Single(page.Items);
+        Assert.Equal("dQw4w9WgXcQ", pageVideo.Id.Value);
+        Assert.Equal(TimeSpan.FromSeconds(37), pageVideo.PlaybackProgress?.ResumePosition);
+
+        Assert.Equal(TimeSpan.FromSeconds(37), Assert.Single(videos).PlaybackProgress?.ResumePosition);
+    }
+
+    private sealed class ChannelVideosProgressHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken)
+        {
+            var content = request.Method == HttpMethod.Get
+                ? """
+                  <html>"INNERTUBE_API_KEY":"test-key","INNERTUBE_CONTEXT_CLIENT_VERSION":"2.20260828.01.00"</html>
+                  """
+                : """
+                  {
+                    "contents": {
+                      "twoColumnBrowseResultsRenderer": {
+                        "tabs": [{
+                          "tabRenderer": {
+                            "content": {
+                              "richGridRenderer": {
+                                "contents": [{
+                                  "richItemRenderer": {
+                                    "content": {
+                                      "videoRenderer": {
+                                        "videoId": "dQw4w9WgXcQ",
+                                        "title": {"runs": [{"text": "Test video"}]},
+                                        "ownerText": {"runs": [{"text": "Creator"}]},
+                                        "thumbnailOverlays": [{
+                                          "thumbnailOverlayResumePlaybackRenderer": {
+                                            "percentDurationWatched": 31,
+                                            "resumePlaybackPositionSeconds": 37
+                                          }
+                                        }]
+                                      }
+                                    }
+                                  }
+                                }]
+                              }
+                            }
+                          }
+                        }]
+                      }
+                    }
+                  }
+                  """;
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(
+                    content,
+                    Encoding.UTF8,
+                    request.Method == HttpMethod.Get ? "text/html" : "application/json")
+            });
+        }
     }
 
     [Fact]
