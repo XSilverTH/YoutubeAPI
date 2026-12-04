@@ -133,6 +133,8 @@ public class VideoStreamExtractionTests
         Assert.Equal(TimeSpan.FromSeconds(212), manifest.Duration);
         Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(1800000100), manifest.ExpiresAt);
         Assert.Equal(InnerTubeClientContext.VisionOs.UserAgent, manifest.UserAgent);
+        Assert.Equal("VISIONOS", manifest.ClientProfile);
+        Assert.False(manifest.UsedExperimentalFastStartup);
 
         Assert.Single(manifest.MuxedStreams);
         Assert.Equal("avc1.42001E", manifest.MuxedStreams[0].VideoCodec);
@@ -210,6 +212,7 @@ public class VideoStreamExtractionTests
                 var body = request.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
                 using var reqDoc = JsonDocument.Parse(body);
                 var clientName = reqDoc.RootElement.GetProperty("context").GetProperty("client").GetProperty("clientName").GetString()!;
+                Assert.False(reqDoc.RootElement.TryGetProperty("params", out _));
                 seenClients.Add(clientName);
 
                 if (clientName is "VISIONOS" or "TVHTML5")
@@ -267,6 +270,8 @@ public class VideoStreamExtractionTests
         Assert.Equal(["VISIONOS", "TVHTML5", "WEB"], seenClients);
         Assert.Equal(19999, sentSignatureTimestamp);
         Assert.Equal(InnerTubeClientContext.Web.UserAgent, manifest.UserAgent);
+        Assert.Equal("WEB", manifest.ClientProfile);
+        Assert.False(manifest.UsedExperimentalFastStartup);
         Assert.Equal(fixedTime.AddSeconds(3600), manifest.ExpiresAt);
 
         Assert.Single(manifest.VideoOnlyStreams);
@@ -284,7 +289,7 @@ public class VideoStreamExtractionTests
         var auth = YouTubeCookieAuthentication.FromNetscape(
             ".youtube.com\tTRUE\t/\tTRUE\t2147483647\tSAPISID\ttest-sapisid-secret\n");
 
-        var requests = new List<(string ClientName, bool HasAuth, bool HasCookie, string? PoToken)>();
+        var requests = new List<(string ClientName, bool HasAuth, bool HasCookie, string? PoToken, string? Params)>();
         var handler = new StubPlayerHandler(request =>
         {
             var path = request.RequestUri!.AbsolutePath;
@@ -312,7 +317,8 @@ public class VideoStreamExtractionTests
                     clientName,
                     request.Headers.Contains("Authorization"),
                     request.Headers.Contains("Cookie"),
-                    poToken));
+                    poToken,
+                    reqDoc.RootElement.TryGetProperty("params", out var playerParams) ? playerParams.GetString() : null));
 
                 if (clientName == "WEB")
                 {
@@ -359,14 +365,18 @@ public class VideoStreamExtractionTests
         Assert.True(requests[0].HasAuth);
         Assert.True(requests[0].HasCookie);
         Assert.Equal("test-po-token", requests[0].PoToken);
+        Assert.Null(requests[0].Params);
 
         Assert.Equal("TVHTML5", requests[1].ClientName);
         Assert.True(requests[1].HasAuth);
         Assert.True(requests[1].HasCookie);
         Assert.Equal("test-po-token", requests[1].PoToken);
+        Assert.Equal("eAFgAQ", requests[1].Params);
 
         Assert.Single(manifest.MuxedStreams);
         Assert.Equal(InnerTubeClientContext.TvSamsung.UserAgent, manifest.UserAgent);
+        Assert.Equal("TVHTML5", manifest.ClientProfile);
+        Assert.True(manifest.UsedExperimentalFastStartup);
     }
 
     [Fact]
@@ -521,12 +531,15 @@ public class VideoStreamExtractionTests
 
         var ex = await Assert.ThrowsAsync<ResourceUnavailableException>(() => client.GetStreamManifestAsync(TestVideoId));
         Assert.Contains("No playable streams", ex.Message);
-        Assert.Equal(["TVHTML5", "WEB", "ANDROID_VR", "VISIONOS"], seenClients);
+        Assert.Equal(["TVHTML5", "TVHTML5", "WEB", "ANDROID_VR", "VISIONOS"], seenClients);
     }
 
-    [Fact]
-    public async Task GetStreamManifestAsyncPreRollAdsComputesAvailableAtFromAdPlacementsAndAdSlots()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GetStreamManifestAsyncPreRollAdsComputesAvailableAtFromAdPlacementsAndAdSlots(bool authenticated)
     {
+        var requests = new List<string?>();
         var handler = new StubPlayerHandler(request =>
         {
             if (request.Method == HttpMethod.Get && request.RequestUri!.AbsolutePath == "/")
@@ -534,6 +547,9 @@ public class VideoStreamExtractionTests
 
             if (request.Method == HttpMethod.Post && request.RequestUri!.AbsolutePath == "/youtubei/v1/player")
             {
+                using var requestJson = JsonDocument.Parse(request.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
+                requests.Add(requestJson.RootElement.TryGetProperty("params", out var playerParams) ? playerParams.GetString() : null);
+                // The server may ignore the requested parameter and still return a valid pre-roll delay.
                 return JsonResponse("""
                 {
                   "playabilityStatus": { "status": "OK" },
@@ -620,7 +636,11 @@ public class VideoStreamExtractionTests
         var fixedTime = new DateTimeOffset(2026, 12, 1, 10, 0, 0, 200, TimeSpan.Zero);
         using var httpClient = new HttpClient(handler);
         using var session = new InnerTubeSession(
-            new YouTubeClientOptions { TimeProvider = new FixedTimeProvider(fixedTime) },
+            new YouTubeClientOptions
+            {
+                Authentication = authenticated ? StreamingAuthentication() : null,
+                TimeProvider = new FixedTimeProvider(fixedTime)
+            },
             httpClient);
         var client = new YouTubeVideosClient(new VideosHandler(session), new RatingsHandler(session),
             new YouTubeCommentsClient(new CommentsHandler(session)), session);
@@ -630,7 +650,160 @@ public class VideoStreamExtractionTests
         // ceil(10:00:00.200) = 10:00:01 + (5s from skipOffset + 6s from sequential ad + 0s from immediate-skip ad) = 10:00:12
         var expected = new DateTimeOffset(2026, 12, 1, 10, 0, 12, TimeSpan.Zero);
         Assert.Equal(expected, manifest.AvailableAt);
+        Assert.Equal(authenticated ? "eAFgAQ" : null, Assert.Single(requests));
+        Assert.Equal(authenticated, manifest.UsedExperimentalFastStartup);
     }
+
+    [Theory]
+    [InlineData(false, true, true)]
+    [InlineData(true, false, true)]
+    [InlineData(true, true, false)]
+    public async Task GetStreamManifestAsyncSkipsFastStartupWithoutBothOptInsAndAuthenticationCookies(
+        bool clientOptIn, bool requestOptIn, bool signedIn)
+    {
+        using var http = new HttpClient(PlayerRequests((_, profile, playerParams) =>
+        {
+            Assert.Equal("TVHTML5", profile);
+            Assert.Null(playerParams);
+            return VodResponse("stock");
+        }));
+        using var client = new YouTubeClient(http, new YouTubeClientOptions
+        {
+            Authentication = signedIn
+                ? StreamingAuthentication()
+                : YouTubeCookieAuthentication.FromNetscape(".youtube.com\tTRUE\t/\tTRUE\t2147483647\tPREF\tlang=en\n"),
+            EnableExperimentalFastStartup = clientOptIn
+        });
+
+        var manifest = await client.Videos.GetStreamManifestAsync(TestVideoId, requestOptIn, CancellationToken.None);
+
+        Assert.Equal("TVHTML5", manifest.ClientProfile);
+        Assert.False(manifest.UsedExperimentalFastStartup);
+        Assert.EndsWith("/stock", Assert.Single(manifest.MuxedStreams).Url, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("malformed JSON")]
+    [InlineData("wrong JSON root")]
+    [InlineData("no streams")]
+    [InlineData("invalid URL")]
+    [InlineData("login required")]
+    [InlineData("forbidden")]
+    [InlineData("HTTP 401")]
+    public async Task GetStreamManifestAsyncRetriesStockTvWhenFastStartupIsUnusable(string failure)
+    {
+        var requests = new List<(string, string?)>();
+        using var http = new HttpClient(PlayerRequests((request, profile, playerParams) =>
+        {
+            requests.Add((profile, playerParams));
+            Assert.True(request.Headers.Contains("Authorization"));
+            return playerParams is null ? VodResponse("stock") : failure switch
+            {
+                "malformed JSON" => JsonResponse("{"),
+                "wrong JSON root" => JsonResponse("[]"),
+                "no streams" => JsonResponse("""{"playabilityStatus":{"status":"OK"},"streamingData":{}}"""),
+                "invalid URL" => JsonResponse("""{"streamingData":{"formats":[{"itag":18,"url":"/unusable/relative","mimeType":"video/mp4"}]}}"""),
+                "login required" => JsonResponse("""{"playabilityStatus":{"status":"LOGIN_REQUIRED"}}"""),
+                "forbidden" => new HttpResponseMessage(HttpStatusCode.Forbidden),
+                "HTTP 401" => new HttpResponseMessage(HttpStatusCode.Unauthorized),
+                _ => throw new ArgumentOutOfRangeException(nameof(failure))
+            };
+        }));
+        using var client = new YouTubeClient(http, new YouTubeClientOptions { Authentication = StreamingAuthentication() });
+
+        var manifest = await client.Videos.GetStreamManifestAsync(TestVideoId);
+
+        Assert.Equal([("TVHTML5", "eAFgAQ"), ("TVHTML5", null)], requests);
+        Assert.Equal("TVHTML5", manifest.ClientProfile);
+        Assert.False(manifest.UsedExperimentalFastStartup);
+        Assert.EndsWith("/stock", Assert.Single(manifest.MuxedStreams).Url, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task GetStreamManifestAsyncExposesOnlyStockLiveManifest()
+    {
+        var requests = new List<(string, string?)>();
+        using var http = new HttpClient(PlayerRequests((_, profile, playerParams) =>
+        {
+            requests.Add((profile, playerParams));
+            var variant = playerParams is null ? "stock" : "fast";
+            return JsonResponse($$"""
+                {
+                  "playabilityStatus":{"status":"OK"},
+                  "videoDetails":{"isLive":true},
+                  "streamingData":{"hlsManifestUrl":"https://manifest.googlevideo.com/{{variant}}/index.m3u8"}
+                }
+                """);
+        }));
+        using var client = new YouTubeClient(http, new YouTubeClientOptions { Authentication = StreamingAuthentication() });
+
+        var manifest = await client.Videos.GetStreamManifestAsync(TestVideoId);
+
+        Assert.Equal([("TVHTML5", "eAFgAQ"), ("TVHTML5", null)], requests);
+        Assert.Equal("TVHTML5", manifest.ClientProfile);
+        Assert.True(manifest.IsLive);
+        Assert.False(manifest.UsedExperimentalFastStartup);
+        Assert.Equal("https://manifest.googlevideo.com/stock/index.m3u8", manifest.HlsManifestUrl);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GetStreamManifestAsyncDoesNotFallBackAfterGlobalRateLimitOrCancellation(bool cancel)
+    {
+        using var cancellation = new CancellationTokenSource();
+        var requests = new List<(string, string?)>();
+        using var http = new HttpClient(PlayerRequests((_, profile, playerParams) =>
+        {
+            requests.Add((profile, playerParams));
+            if (cancel)
+            {
+                cancellation.Cancel();
+                cancellation.Token.ThrowIfCancellationRequested();
+            }
+
+            return new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+        }));
+        using var client = new YouTubeClient(http, new YouTubeClientOptions { Authentication = StreamingAuthentication() });
+
+        if (cancel)
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => client.Videos.GetStreamManifestAsync(TestVideoId, cancellation.Token));
+        else
+            await Assert.ThrowsAsync<RateLimitedException>(() => client.Videos.GetStreamManifestAsync(TestVideoId));
+
+        Assert.Equal(("TVHTML5", "eAFgAQ"), Assert.Single(requests));
+    }
+
+    private static YouTubeCookieAuthentication StreamingAuthentication() => YouTubeCookieAuthentication.FromNetscape(
+        ".youtube.com\tTRUE\t/\tTRUE\t2147483647\tSAPISID\ttest-sapisid-secret\n");
+
+    private static StubPlayerHandler PlayerRequests(Func<HttpRequestMessage, string, string?, HttpResponseMessage> responder) =>
+        new(request =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            if (request.Method == HttpMethod.Get && path == "/")
+                return HtmlResponse("""{"INNERTUBE_API_KEY":"test-key","INNERTUBE_CONTEXT_CLIENT_VERSION":"2.20260828.01.00","jsUrl":"/s/player/test123/base.js"}""");
+
+            if (request.Method == HttpMethod.Get && path == "/s/player/test123/base.js")
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("var signatureTimestamp=20111;") };
+
+            Assert.Equal(HttpMethod.Post, request.Method);
+            Assert.Equal("/youtubei/v1/player", path);
+            using var document = JsonDocument.Parse(request.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
+            var root = document.RootElement;
+            var profile = root.GetProperty("context").GetProperty("client");
+            Assert.False(profile.TryGetProperty("params", out _));
+            return responder(request, profile.GetProperty("clientName").GetString()!,
+                root.TryGetProperty("params", out var playerParams) ? playerParams.GetString() : null);
+        });
+
+    private static HttpResponseMessage VodResponse(string variant) =>
+        JsonResponse($$"""
+            {
+              "playabilityStatus":{"status":"OK"},
+              "streamingData":{"formats":[{"itag":18,"url":"https://rr3.googlevideo.com/{{variant}}","mimeType":"video/mp4"}]}
+            }
+            """);
 
     private static HttpResponseMessage HtmlResponse(string html) =>
         new(HttpStatusCode.OK) { Content = new StringContent(html, Encoding.UTF8, "text/html") };

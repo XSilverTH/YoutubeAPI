@@ -136,11 +136,12 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
         }
     }
 
-    public async Task<StreamManifest> GetStreamManifestAsync(VideoId videoId, CancellationToken cancellationToken)
+    public async Task<StreamManifest> GetStreamManifestAsync(
+        VideoId videoId, bool enableExperimentalFastStartup, CancellationToken cancellationToken)
     {
         try
         {
-            return await StreamManifestExtractor.ExtractAsync(session, videoId, cancellationToken)
+            return await StreamManifestExtractor.ExtractAsync(session, videoId, enableExperimentalFastStartup, cancellationToken)
                 .ConfigureAwait(false);
         }
         catch (OperationCanceledException)

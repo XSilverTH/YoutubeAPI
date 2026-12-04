@@ -14,6 +14,9 @@ public interface IVideosClient
     Task<Video> GetAsync(VideoId videoId, CancellationToken cancellationToken = default);
     Task<Video> GetAsync(string videoId, CancellationToken cancellationToken = default);
     Task<StreamManifest> GetStreamManifestAsync(VideoId videoId, CancellationToken cancellationToken = default);
+    /// <summary>Resolves streams, optionally opting out of the client's experimental fast-startup setting for this request.</summary>
+    Task<StreamManifest> GetStreamManifestAsync(VideoId videoId, bool enableExperimentalFastStartup, CancellationToken cancellationToken) =>
+        GetStreamManifestAsync(videoId, cancellationToken);
     Task<StreamManifest> GetStreamManifestAsync(string videoId, CancellationToken cancellationToken = default);
     Task<VideoPlaybackProgress?> GetPlaybackProgressAsync(VideoId videoId, CancellationToken cancellationToken = default);
     Task<VideoPlaybackProgress?> GetPlaybackProgressAsync(string videoId, CancellationToken cancellationToken = default);
@@ -59,7 +62,9 @@ public sealed class YouTubeVideosClient : IVideosClient
         GetAsync(VideoId.Parse(videoId), cancellationToken);
 
     public Task<StreamManifest> GetStreamManifestAsync(VideoId videoId, CancellationToken cancellationToken = default) =>
-        _handler.GetStreamManifestAsync(videoId, cancellationToken);
+        GetStreamManifestAsync(videoId, true, cancellationToken);
+    public Task<StreamManifest> GetStreamManifestAsync(VideoId videoId, bool enableExperimentalFastStartup, CancellationToken cancellationToken) =>
+        _handler.GetStreamManifestAsync(videoId, enableExperimentalFastStartup, cancellationToken);
     public Task<StreamManifest> GetStreamManifestAsync(string videoId, CancellationToken cancellationToken = default) =>
         GetStreamManifestAsync(VideoId.Parse(videoId), cancellationToken);
 

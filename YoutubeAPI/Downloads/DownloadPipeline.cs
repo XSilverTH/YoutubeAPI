@@ -12,14 +12,17 @@ internal sealed class DownloadPipeline
     private readonly HttpClient _http;
     private readonly Func<VideoId, CancellationToken, Task<Video>> _getVideo;
     private readonly Func<VideoId, CancellationToken, Task<StreamManifest>> _getManifest;
+    private readonly Func<VideoId, CancellationToken, Task<StreamManifest>>? _getStockManifest;
     private readonly TimeProvider _clock;
 
     internal DownloadPipeline(HttpClient httpClient, Func<VideoId, CancellationToken, Task<Video>> videoResolver,
-        Func<VideoId, CancellationToken, Task<StreamManifest>> manifestResolver, TimeProvider timeProvider)
+        Func<VideoId, CancellationToken, Task<StreamManifest>> manifestResolver, TimeProvider timeProvider,
+        Func<VideoId, CancellationToken, Task<StreamManifest>>? stockManifestResolver = null)
     {
         _http = httpClient;
         _getVideo = videoResolver;
         _getManifest = manifestResolver;
+        _getStockManifest = stockManifestResolver;
         _clock = timeProvider;
     }
 
@@ -63,13 +66,17 @@ internal sealed class DownloadPipeline
                     ? lengths.Sum(length => length!.Value)
                     : null;
                 var transfer = new MediaTransfer(_http, _clock);
+                Task<StreamManifest> RefreshManifest(CancellationToken cancellationToken) => _getManifest(id, cancellationToken);
+                Func<CancellationToken, Task<StreamManifest>>? refreshStock = _getStockManifest is { } getStock
+                    ? cancellationToken => getStock(id, cancellationToken)
+                    : null;
                 if (files.Length == 1)
                 {
                     var file = files[0];
                     var previousAt = _clock.GetTimestamp();
                     var previousBytes = 0L;
                     await transfer.DownloadAsync(file.path, file.stream, manifest,
-                        cancellationToken => _getManifest(id, cancellationToken),
+                        RefreshManifest,
                         (bytes, reportedTotal) =>
                         {
                             var now = _clock.GetTimestamp();
@@ -79,7 +86,7 @@ internal sealed class DownloadPipeline
                             previousBytes = bytes;
                             if (reportedTotal is long currentTotal) lengths[0] = currentTotal;
                             Report(DownloadState.Downloading, bytes, AggregateTotal(), file.stream.Itag, rate);
-                        }, options.MaxRetries, token).ConfigureAwait(false);
+                        }, options.MaxRetries, token, refreshStock).ConfigureAwait(false);
                     lengths[0] = File.Exists(file.path) ? new FileInfo(file.path).Length : 0;
                 }
                 else
@@ -100,7 +107,7 @@ internal sealed class DownloadPipeline
                         try
                         {
                             await transfer.DownloadAsync(current.path, current.stream, manifest,
-                                cancellationToken => _getManifest(id, cancellationToken),
+                                RefreshManifest,
                                 (bytes, reportedTotal) =>
                                 {
                                     lock (sync)
@@ -120,7 +127,7 @@ internal sealed class DownloadPipeline
                                         for (var i = 0; i < currentBytes.Length; i++) sum += currentBytes[i];
                                         Report(DownloadState.Downloading, sum, AggregateTotal(), activeItag, rates.Sum());
                                     }
-                                }, options.MaxRetries, siblings.Token).ConfigureAwait(false);
+                                }, options.MaxRetries, siblings.Token, refreshStock).ConfigureAwait(false);
                             lock (sync)
                             {
                                 lengths[index] = File.Exists(current.path) ? new FileInfo(current.path).Length : 0;

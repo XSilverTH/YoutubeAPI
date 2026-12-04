@@ -11,6 +11,8 @@ namespace YoutubeAPI.Infrastructure;
 
 internal static partial class StreamManifestExtractor
 {
+    private const string ExperimentalFastStartupParams = "eAFgAQ";
+
     private static readonly InnerTubeClientContext[] AuthenticatedWithPoTokenClientOrder =
     [
         InnerTubeClientContext.Web,
@@ -47,9 +49,13 @@ internal static partial class StreamManifestExtractor
     public static async Task<StreamManifest> ExtractAsync(
         InnerTubeSession session,
         VideoId videoId,
+        bool enableExperimentalFastStartup,
         CancellationToken cancellationToken)
     {
         var isAuthenticated = session.Options.Authentication != null;
+        var tryExperimentalFastStartup = enableExperimentalFastStartup &&
+                                         session.Options.EnableExperimentalFastStartup &&
+                                         session.Options.Authentication?.HasAuthenticationCookies == true;
         var clients = isAuthenticated
             ? !string.IsNullOrEmpty(session.Options.InnerTube?.ProofOfOriginToken)
                 ? AuthenticatedWithPoTokenClientOrder
@@ -72,6 +78,13 @@ internal static partial class StreamManifestExtractor
                     .ConfigureAwait(false);
             }
 
+            if (tryExperimentalFastStartup && client == InnerTubeClientContext.TvSamsung &&
+                await TryExperimentalFastStartupAsync(session, videoId, client, playerSource, cancellationToken)
+                    .ConfigureAwait(false) is { } fastManifest)
+            {
+                return fastManifest;
+            }
+
             JsonDocument doc;
             try
             {
@@ -79,6 +92,7 @@ internal static partial class StreamManifestExtractor
                     videoId,
                     client,
                     playerSource?.CipherManifest?.SignatureTimestamp,
+                    playerParams: null,
                     cancellationToken).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
@@ -127,8 +141,7 @@ internal static partial class StreamManifestExtractor
             {
                 var root = doc.RootElement;
                 var (status, reason) = ParsePlayability(root);
-                if (!string.IsNullOrEmpty(status) &&
-                    !string.Equals(status, "OK", StringComparison.OrdinalIgnoreCase))
+                if (!IsPlayableStatus(status))
                 {
                     var isLoginStatus = string.Equals(status, "LOGIN_REQUIRED", StringComparison.OrdinalIgnoreCase) ||
                                         string.Equals(status, "AGE_VERIFICATION_REQUIRED", StringComparison.OrdinalIgnoreCase) ||
@@ -211,31 +224,69 @@ internal static partial class StreamManifestExtractor
         throw new ResourceNotFoundException($"Video '{videoId}' was not found or has no playable streams.");
     }
 
+    private static async Task<StreamManifest?> TryExperimentalFastStartupAsync(
+        InnerTubeSession session,
+        VideoId videoId,
+        InnerTubeClientContext client,
+        PlayerSourceData? playerSource,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var doc = await session.PostPlayerAsync(videoId, client, playerSource?.CipherManifest?.SignatureTimestamp,
+                ExperimentalFastStartupParams, cancellationToken).ConfigureAwait(false);
+            var root = doc.RootElement;
+            var (status, _) = ParsePlayability(root);
+            return IsPlayableStatus(status)
+                ? TryBuildManifest(session, root, client, playerSource, usedExperimentalFastStartup: true)
+                : null;
+        }
+        catch (YouTubeException ex) when (ex is not RateLimitedException)
+        {
+            // Only stock responses contribute to the normal profile and authentication failure decisions.
+            return null;
+        }
+
+        catch (Exception ex) when (ex is InvalidOperationException and not ObjectDisposedException
+                                        or OverflowException or ArgumentOutOfRangeException)
+        {
+            // Player JSON can have an unexpected property type or an out-of-range duration.
+            return null;
+        }
+    }
+
+    private static bool IsPlayableStatus(string? status) =>
+        string.IsNullOrEmpty(status) || string.Equals(status, "OK", StringComparison.OrdinalIgnoreCase);
+
     internal static StreamManifest? TryBuildManifest(
         InnerTubeSession session,
         JsonElement root,
         InnerTubeClientContext client,
-        PlayerSourceData? playerSource)
+        PlayerSourceData? playerSource,
+        bool usedExperimentalFastStartup = false)
     {
         if (!root.TryGetProperty("streamingData", out var streamingData) ||
             streamingData.ValueKind != JsonValueKind.Object)
             return null;
 
         var isLive = DetectIsLive(root);
+        if (usedExperimentalFastStartup && isLive)
+            return null;
+
         var duration = isLive ? null : ExtractDuration(root, streamingData);
 
         var hlsManifestUrl = streamingData.TryGetProperty("hlsManifestUrl", out var hlsEl) &&
                              hlsEl.ValueKind == JsonValueKind.String
             ? hlsEl.GetString()
             : null;
-        if (string.IsNullOrWhiteSpace(hlsManifestUrl))
+        if (string.IsNullOrWhiteSpace(hlsManifestUrl) || (usedExperimentalFastStartup && !IsHttpUrl(hlsManifestUrl)))
             hlsManifestUrl = null;
 
         var dashManifestUrl = streamingData.TryGetProperty("dashManifestUrl", out var dashEl) &&
                               dashEl.ValueKind == JsonValueKind.String
             ? dashEl.GetString()
             : null;
-        if (string.IsNullOrWhiteSpace(dashManifestUrl))
+        if (string.IsNullOrWhiteSpace(dashManifestUrl) || (usedExperimentalFastStartup && !IsHttpUrl(dashManifestUrl)))
             dashManifestUrl = null;
 
         var rawFormats = new List<RawFormatEntry>();
@@ -254,7 +305,8 @@ internal static partial class StreamManifestExtractor
 
         foreach (var entry in rawFormats)
         {
-            if (string.IsNullOrWhiteSpace(entry.ResolvedUrl))
+            if (string.IsNullOrWhiteSpace(entry.ResolvedUrl) ||
+                (usedExperimentalFastStartup && !IsHttpUrl(entry.ResolvedUrl)))
                 continue;
 
             UpdateEarliestExpiry(ref earliestExpiry, entry.ResolvedUrl);
@@ -350,8 +402,17 @@ internal static partial class StreamManifestExtractor
             hlsManifestUrl,
             dashManifestUrl,
             isLive,
-            availableAt);
+            availableAt)
+        {
+            ClientProfile = client.ClientName,
+            UsedExperimentalFastStartup = usedExperimentalFastStartup
+        };
     }
+
+    private static bool IsHttpUrl(string value) =>
+        Uri.TryCreate(value, UriKind.Absolute, out var uri) &&
+        (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp) &&
+        !string.IsNullOrEmpty(uri.Host);
 
     private static DateTimeOffset? ComputeAvailableAt(InnerTubeSession session, JsonElement root)
     {

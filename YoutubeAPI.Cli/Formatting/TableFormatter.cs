@@ -77,6 +77,8 @@ public static class TableFormatter
     public static void RenderStreamManifest(StreamManifest manifest, TextWriter writer)
     {
         writer.WriteLine($"Streams ({(manifest.IsLive ? "live" : FormatDuration(manifest.Duration))})");
+        if (manifest.ClientProfile is { } profile)
+            writer.WriteLine($"Client profile: {Safe(profile)}{(manifest.UsedExperimentalFastStartup ? " (experimental fast startup)" : "")}");
         var headers = new[] { "Kind", "Quality", "Container", "Codec", "Bitrate", "Itag" };
         var rows = new List<IReadOnlyList<string>>();
         foreach (var stream in manifest.MuxedStreams) rows.Add(["muxed", stream.QualityLabel ?? "-", stream.Container, stream.Codecs ?? "-", $"{stream.Bitrate / 1000} kbps", stream.Itag.ToString(CultureInfo.InvariantCulture)]);

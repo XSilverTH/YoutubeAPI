@@ -21,6 +21,11 @@ public sealed class YouTubeClientOptions
     public YouTubeCookieAuthentication? Authentication { get; init; }
 
     /// <summary>
+    ///     Gets whether eligible authenticated video requests can try experimental fast startup. Defaults to <c>true</c>.
+    /// </summary>
+    public bool EnableExperimentalFastStartup { get; init; } = true;
+
+    /// <summary>
     ///     Gets optional InnerTube-specific request settings.
     /// </summary>
     public InnerTubeOptions? InnerTube { get; init; }

@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Headers;
+using YoutubeAPI.Exceptions;
 using YoutubeAPI.Models.Streams;
 
 namespace YoutubeAPI.Downloads;
@@ -13,7 +14,8 @@ internal sealed class MediaTransfer(HttpClient http, TimeProvider clock, int ran
         Func<CancellationToken, Task<StreamManifest>> resolve,
         Action<long, long?> progress,
         int maxRetries,
-        CancellationToken token)
+        CancellationToken token,
+        Func<CancellationToken, Task<StreamManifest>>? resolveStock = null)
     {
         ArgumentNullException.ThrowIfNull(http);
         ArgumentNullException.ThrowIfNull(clock);
@@ -27,6 +29,7 @@ internal sealed class MediaTransfer(HttpClient http, TimeProvider clock, int ran
 
         var retries = 0;
         var refreshes = 0;
+        long? firstRequestOffset = null;
         var expectedTotal = stream.ContentLength;
         byte[]? buffer = null;
         while (true)
@@ -56,6 +59,7 @@ internal sealed class MediaTransfer(HttpClient http, TimeProvider clock, int ran
 
             try
             {
+                firstRequestOffset ??= offset;
                 var remaining = (expectedTotal ?? long.MaxValue) - offset;
                 var requestedEnd = offset + Math.Min(remaining, rangeWindowBytes) - 1;
                 var chunk = await SendRequestAsync(partPath, stream, manifest, expectedTotal, offset, requestedEnd,
@@ -66,6 +70,19 @@ internal sealed class MediaTransfer(HttpClient http, TimeProvider clock, int ran
             }
             catch (RefreshRequiredException) when (refreshes++ < maxRetries)
             {
+                // Keep the existing representation and partial file; an early refusal gets one stock attempt.
+                if (manifest.UsedExperimentalFastStartup && offset == firstRequestOffset && resolveStock is not null)
+                {
+                    var stockManifest = await TryResolveStockAsync(resolveStock, token).ConfigureAwait(false);
+                    resolveStock = null;
+                    if (stockManifest is { IsLive: false } && FindMatchingStream(stockManifest, stream) is { } stockStream)
+                    {
+                        manifest = stockManifest;
+                        stream = stockStream;
+                        continue;
+                    }
+                }
+
                 manifest = await resolve(token).ConfigureAwait(false);
                 stream = FindStream(manifest, stream);
                 continue;
@@ -105,7 +122,7 @@ internal sealed class MediaTransfer(HttpClient http, TimeProvider clock, int ran
 
         using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
         if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.Gone)
-            throw new RefreshRequiredException();
+            throw new RefreshRequiredException(response.StatusCode);
         if (response.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable)
         {
             var range = response.Content.Headers.ContentRange;
@@ -188,7 +205,26 @@ internal sealed class MediaTransfer(HttpClient http, TimeProvider clock, int ran
         return (true, totalLength);
     }
 
+    private static async Task<StreamManifest?> TryResolveStockAsync(
+        Func<CancellationToken, Task<StreamManifest>> resolve, CancellationToken token)
+    {
+        try
+        {
+            return await resolve(token).ConfigureAwait(false);
+        }
+        catch (YouTubeException ex) when (ex is ResourceNotFoundException or ResourceUnavailableException)
+        {
+            return null;
+        }
+    }
+
     private static IStreamInfo FindStream(StreamManifest manifest, IStreamInfo original)
+    {
+        return FindMatchingStream(manifest, original)
+            ?? throw new InvalidDataException($"The refreshed manifest no longer contains the same representation as itag {original.Itag}.");
+    }
+
+    private static IStreamInfo? FindMatchingStream(StreamManifest manifest, IStreamInfo original)
     {
         var candidates = manifest.MuxedStreams.Cast<IStreamInfo>()
             .Concat(manifest.VideoOnlyStreams).Concat(manifest.AudioOnlyStreams)
@@ -198,12 +234,12 @@ internal sealed class MediaTransfer(HttpClient http, TimeProvider clock, int ran
                 string.Equals(match.AudioLanguage, audio.AudioLanguage, StringComparison.OrdinalIgnoreCase));
         if (original.ContentLength is long length)
             candidates = candidates.Where(candidate => candidate.ContentLength == length);
-        return candidates.SingleOrDefault()
-            ?? throw new InvalidDataException($"The refreshed manifest no longer contains the same representation as itag {original.Itag}.");
+        return candidates.SingleOrDefault();
     }
 
     private static bool IsTransient(HttpStatusCode statusCode) =>
         statusCode is HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests || (int)statusCode >= 500;
 
-    private sealed class RefreshRequiredException : Exception;
+    private sealed class RefreshRequiredException(HttpStatusCode statusCode) :
+        HttpRequestException($"The media server rejected the stream URL (HTTP {(int)statusCode}).", null, statusCode);
 }

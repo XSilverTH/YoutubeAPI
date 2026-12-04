@@ -88,7 +88,11 @@ internal static class VideoCommands
                 }
                 manifest = new StreamManifest(muxed, videos, audio, manifest.ClosedCaptions,
                     manifest.Duration, manifest.ExpiresAt, manifest.UserAgent, manifest.HlsManifestUrl,
-                    manifest.DashManifestUrl, manifest.IsLive, manifest.AvailableAt);
+                    manifest.DashManifestUrl, manifest.IsLive, manifest.AvailableAt)
+                {
+                    ClientProfile = manifest.ClientProfile,
+                    UsedExperimentalFastStartup = manifest.UsedExperimentalFastStartup
+                };
             }
             OutputFormatter.ExecuteSingle(options, manifest, CliJsonContext.Default.StreamManifest,
                 TableFormatter.RenderStreamManifest);

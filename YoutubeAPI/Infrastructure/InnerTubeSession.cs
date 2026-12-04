@@ -581,6 +581,7 @@ internal sealed partial class InnerTubeSession : IDisposable
         VideoId videoId,
         InnerTubeClientContext clientContext,
         string? signatureTimestamp,
+        string? playerParams,
         CancellationToken cancellationToken)
     {
         return PostInnerTubeAsync(
@@ -588,6 +589,8 @@ internal sealed partial class InnerTubeSession : IDisposable
             writer =>
             {
                 writer.WriteString("videoId", videoId.Value);
+                if (playerParams is not null)
+                    writer.WriteString("params", playerParams);
                 writer.WriteBoolean("contentCheckOk", true);
                 writer.WriteBoolean("racyCheckOk", true);
                 if (int.TryParse(signatureTimestamp, NumberStyles.Integer, CultureInfo.InvariantCulture, out var sts))

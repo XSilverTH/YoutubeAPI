@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using YoutubeAPI.Downloads;
+using YoutubeAPI.Exceptions;
 using YoutubeAPI.Models.Streams;
 using Xunit;
 
@@ -114,6 +115,133 @@ public sealed class MediaTransferTests
             Assert.Equal(new byte[] { 1, 2, 3, 4, 5, 6 }, await File.ReadAllBytesAsync(path));
             Assert.Collection(ranges, range => Assert.Equal("bytes=0-1", range),
                 range => Assert.Equal("bytes=2-3", range), range => Assert.Equal("bytes=4-5", range));
+        }
+        finally { Directory.Delete(Path.GetDirectoryName(path)!, recursive: true); }
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Forbidden, false)]
+    [InlineData(HttpStatusCode.Gone, true)]
+    public async Task EarlyExperimentalRefusalUsesStockThenReturnsToNormalRefreshes(HttpStatusCode refusal, bool resume)
+    {
+        var path = TemporaryPath();
+        try
+        {
+            if (resume)
+                await File.WriteAllBytesAsync(path, [1, 2]);
+            var requests = new List<string>();
+            var handler = new DelegateHandler(request =>
+            {
+                var agent = request.Headers.UserAgent.ToString();
+                requests.Add(agent);
+                Assert.Equal(resume ? "bytes=2-3" : "bytes=0-3", request.Headers.Range?.ToString());
+                if (agent != "refreshed-agent")
+                    return Response(refusal, []);
+                if (!resume)
+                    return Response(HttpStatusCode.OK, [1, 2, 3, 4]);
+                var response = Response(HttpStatusCode.PartialContent, [3, 4]);
+                response.Content.Headers.ContentRange = new ContentRangeHeaderValue(2, 3, 4);
+                return response;
+            });
+            await Transfer(handler).DownloadAsync(path, Stream(), Manifest(experimental: true),
+                _ => Task.FromResult(Manifest("refreshed-agent")), (_, _) => { }, 2, CancellationToken.None,
+                _ => Task.FromResult(Manifest("stock-agent")));
+
+            Assert.Equal(["test-agent", "stock-agent", "refreshed-agent"], requests);
+            Assert.Equal(new byte[] { 1, 2, 3, 4 }, await File.ReadAllBytesAsync(path));
+        }
+        finally { Directory.Delete(Path.GetDirectoryName(path)!, recursive: true); }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EarlyExperimentalRefusalKeepsExistingRefreshWhenStockLacksRepresentation(bool unavailable)
+    {
+        var path = TemporaryPath();
+        try
+        {
+            var requests = new List<string>();
+            var handler = new DelegateHandler(request =>
+            {
+                var agent = request.Headers.UserAgent.ToString();
+                requests.Add(agent);
+                return agent == "test-agent" ? Response(HttpStatusCode.Forbidden, []) : Response(HttpStatusCode.OK, [1, 2, 3, 4]);
+            });
+            var stock = new StreamManifest([], [SizedStream(5)], [], [], userAgent: "wrong-length");
+            var stockCalls = 0;
+            await Transfer(handler).DownloadAsync(path, Stream(), Manifest(experimental: true),
+                _ => Task.FromResult(Manifest("refreshed-agent")), (_, _) => { }, 1, CancellationToken.None,
+                _ =>
+                {
+                    stockCalls++;
+                    return unavailable
+                        ? Task.FromException<StreamManifest>(new ResourceUnavailableException("No stock streams."))
+                        : Task.FromResult(stock);
+                });
+
+            Assert.Equal(1, stockCalls);
+            Assert.Equal(["test-agent", "refreshed-agent"], requests);
+            Assert.Equal(new byte[] { 1, 2, 3, 4 }, await File.ReadAllBytesAsync(path));
+        }
+        finally { Directory.Delete(Path.GetDirectoryName(path)!, recursive: true); }
+    }
+
+    [Fact]
+    public async Task ExperimentalRefusalAfterDownloadingFirstWindowUsesNormalRefresh()
+    {
+        var path = TemporaryPath();
+        try
+        {
+            var requests = new List<string?>();
+            var handler = new DelegateHandler(request =>
+            {
+                var range = request.Headers.Range?.ToString();
+                requests.Add(range);
+                if (requests.Count == 2)
+                    return Response(HttpStatusCode.Forbidden, []);
+                var first = requests.Count == 1;
+                var response = Response(HttpStatusCode.PartialContent, first ? [1, 2] : [3, 4]);
+                response.Content.Headers.ContentRange = first ? new ContentRangeHeaderValue(0, 1, 4) : new ContentRangeHeaderValue(2, 3, 4);
+                Assert.Equal(first ? "test-agent" : "normal-agent", request.Headers.UserAgent.ToString());
+                return response;
+            });
+
+            using var http = new HttpClient(handler);
+            await new MediaTransfer(http, TimeProvider.System, rangeWindowBytes: 2)
+                .DownloadAsync(path, Stream(), Manifest(experimental: true), _ => Task.FromResult(Manifest("normal-agent")),
+                    (_, _) => { }, 1, CancellationToken.None, _ => throw new InvalidOperationException("Unexpected stock refresh."));
+
+            Assert.Equal(["bytes=0-1", "bytes=2-3", "bytes=2-3"], requests);
+            Assert.Equal(new byte[] { 1, 2, 3, 4 }, await File.ReadAllBytesAsync(path));
+        }
+        finally { Directory.Delete(Path.GetDirectoryName(path)!, recursive: true); }
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task ExperimentalRefusalCannotExceedRefreshBudget(int maxRetries)
+    {
+        var path = TemporaryPath();
+        try
+        {
+            var requests = new List<string>();
+            var handler = new DelegateHandler(request =>
+            {
+                requests.Add(request.Headers.UserAgent.ToString());
+                return Response(HttpStatusCode.Forbidden, []);
+            });
+            var error = await Assert.ThrowsAnyAsync<HttpRequestException>(() => Transfer(handler).DownloadAsync(path, Stream(),
+                Manifest(experimental: true), _ => throw new InvalidOperationException("Unexpected normal refresh."),
+                (_, _) => { }, maxRetries, CancellationToken.None, _ => Task.FromResult(Manifest("stock-agent"))));
+
+            Assert.Equal(HttpStatusCode.Forbidden, error.StatusCode);
+            if (maxRetries == 0)
+                Assert.Equal("test-agent", Assert.Single(requests));
+            else
+                Assert.Equal(["test-agent", "stock-agent"], requests);
+            Assert.False(File.Exists(path));
         }
         finally { Directory.Delete(Path.GetDirectoryName(path)!, recursive: true); }
     }
@@ -265,7 +393,8 @@ public sealed class MediaTransferTests
         return Path.Combine(directory, "media.part");
     }
     private static VideoStreamInfo Stream() => new(137, "https://example.test/media", "mp4", "video/mp4", 1, 4, "avc1", 1, 1, 30, "1p", "avc1");
-    private static StreamManifest Manifest(string agent = "test-agent") => new([], [Stream()], [], [], userAgent: agent);
+    private static StreamManifest Manifest(string agent = "test-agent", bool experimental = false) =>
+        new([], [Stream()], [], [], userAgent: agent) { UsedExperimentalFastStartup = experimental };
     private static HttpResponseMessage Response(HttpStatusCode status, byte[] data) => new(status) { Content = new ByteArrayContent(data) };
     private sealed class FixedTimeProvider(DateTimeOffset now) : TimeProvider
     {

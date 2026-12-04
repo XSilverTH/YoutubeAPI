@@ -1,5 +1,6 @@
 using System.Net;
 using System.Runtime.CompilerServices;
+using System.Text.Json;
 using YoutubeAPI.Downloads;
 using YoutubeAPI.Models.ValueTypes;
 using Xunit;
@@ -48,6 +49,86 @@ public sealed class DownloadClientTests
         await strings.CancelAsync().WaitAsync(Bound);
         Assert.Equal(0, handler.Requests);
         Assert.Equal(0, yielded);
+    }
+
+    [Fact]
+    public async Task DownloadCompletesWithFreshStockUrlAfterExperimentalMediaRefusal()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"youtube-download-{Guid.NewGuid():N}");
+        try
+        {
+            var handler = new ExperimentalDownloadHandler();
+            using var http = new HttpClient(handler);
+            using var client = new YouTubeClient(http, new YouTubeClientOptions
+            {
+                Authentication = YouTubeCookieAuthentication.FromNetscape(
+                    ".youtube.com\tTRUE\t/\tTRUE\t2147483647\tSAPISID\ttest-sapisid-secret\n")
+            });
+            var result = await client.Downloads.DownloadAsync(First, new DownloadOptions
+            {
+                OutputTemplate = Path.Combine(directory, "%(id)s.%(ext)s"),
+                PreferMuxed = true,
+                MaxRetries = 1
+            }).WaitAsync(Bound);
+
+            Assert.Equal(new byte[] { 1, 2, 3, 4 }, await File.ReadAllBytesAsync(result.Path));
+            Assert.Equal(["TV:eAFgAQ", "/fast", "TV:stock", "/stock"], handler.DownloadRequests);
+        }
+        finally
+        {
+            if (Directory.Exists(directory))
+                Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    private sealed class ExperimentalDownloadHandler : HttpMessageHandler
+    {
+        public List<string> DownloadRequests { get; } = [];
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            switch (path)
+            {
+                case "/":
+                    return Json("""{"INNERTUBE_API_KEY":"test-key","INNERTUBE_CONTEXT_CLIENT_VERSION":"2.20260828.01.00","jsUrl":"/s/player/test123/base.js"}""");
+                case "/s/player/test123/base.js":
+                    return Json("var signatureTimestamp=20111;");
+                case "/youtubei/v1/next":
+                    return Json("{}");
+                case "/fast":
+                    DownloadRequests.Add(path);
+                    return new HttpResponseMessage(HttpStatusCode.Forbidden);
+                case "/stock":
+                    DownloadRequests.Add(path);
+                    Assert.Equal("bytes=0-3", request.Headers.Range?.ToString());
+                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([1, 2, 3, 4]) };
+                case "/youtubei/v1/player":
+                    using (var content = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(cancellationToken)))
+                    {
+                        var root = content.RootElement;
+                        var profile = root.GetProperty("context").GetProperty("client").GetProperty("clientName").GetString();
+                        if (profile == "WEB")
+                            return Json("""{"playabilityStatus":{"status":"OK"},"videoDetails":{"title":"Example video"}}""");
+
+                        Assert.Equal("TVHTML5", profile);
+                        var playerParams = root.TryGetProperty("params", out var value) ? value.GetString() : null;
+                        DownloadRequests.Add($"TV:{playerParams ?? "stock"}");
+                        var variant = playerParams is null ? "stock" : "fast";
+                        return Json($$"""
+                            {
+                              "streamingData":{"formats":[
+                                {"itag":18,"url":"https://rr3.googlevideo.com/{{variant}}","mimeType":"video/mp4","contentLength":"4"}
+                              ]}
+                            }
+                            """);
+                    }
+                default:
+                    return new HttpResponseMessage(HttpStatusCode.NotFound);
+            }
+        }
+
+        private static HttpResponseMessage Json(string body) => new(HttpStatusCode.OK) { Content = new StringContent(body) };
     }
 
     [Fact]

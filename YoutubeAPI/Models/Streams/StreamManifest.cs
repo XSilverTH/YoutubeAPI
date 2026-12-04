@@ -34,6 +34,12 @@ public sealed class StreamManifest
     /// <summary>The matching User-Agent string to be used when streaming media chunks.</summary>
     public string? UserAgent { get; }
 
+    /// <summary>The YouTube client profile that supplied the manifest, or <c>null</c> if unknown.</summary>
+    public string? ClientProfile { get; init; }
+
+    /// <summary>Whether this manifest came from an experimental fast-startup request, regardless of any remaining ad delay.</summary>
+    public bool UsedExperimentalFastStartup { get; init; }
+
     /// <summary>HLS master playlist URL (commonly provided for live streams or Apple clients).</summary>
     public string? HlsManifestUrl { get; }
 
