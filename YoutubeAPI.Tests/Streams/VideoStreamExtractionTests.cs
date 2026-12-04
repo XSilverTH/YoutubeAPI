@@ -774,6 +774,100 @@ public class VideoStreamExtractionTests
         Assert.Equal(("TVHTML5", "eAFgAQ"), Assert.Single(requests));
     }
 
+    [Fact]
+    public async Task GetStreamManifestAsyncFallsBackFromTclPlayerVariantToSolvableVariant()
+    {
+        if (!YoutubeAPI.Infrastructure.Cipher.JsCipherEvaluator.IsAvailable)
+            return;
+
+        const string tvPlayerJs = """
+            var signatureTimestamp = 20788;
+            var _yt_player = {};
+            (function(g) {
+                var window = this;
+                function Ja(u, b) {
+                    const parsed = new URL(u);
+                    this.params = {};
+                    for (const [k, v] of parsed.searchParams.entries()) {
+                        this.params[k] = v;
+                    }
+                    if (this.params["n"]) {
+                        this.params["n"] = "solved_" + this.params["n"];
+                    }
+                    this.set = function(k, v) { this.params[k] = v; };
+                    this.get = function(k) { return this.params[k]; };
+                }
+                function QQ(a, b, c) {
+                    b = b === void 0 ? "" : b;
+                    c = c === void 0 ? "" : c;
+                    a = new Ja(a, !0);
+                    a.set("alr", "yes");
+                    c && a.set(b, "deciphered_" + c);
+                    return a;
+                }
+            })(_yt_player);
+            """;
+
+        var requestedPaths = new List<string>();
+        int? sentSignatureTimestamp = null;
+        var handler = new StubPlayerHandler(request =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            requestedPaths.Add(path);
+
+            if (request.Method == HttpMethod.Get && path == "/")
+                return HtmlResponse("""{"INNERTUBE_API_KEY":"test-key","INNERTUBE_CONTEXT_CLIENT_VERSION":"2.20260828.01.00","jsUrl":"/s/player/05692067/player_es6_tcl.vflset/en_US/base.js"}""");
+
+            if (request.Method == HttpMethod.Get && path == "/s/player/05692067/tv-player-ias.vflset/tv-player-ias.js")
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(tvPlayerJs, Encoding.UTF8, "application/javascript") };
+
+            if (request.Method == HttpMethod.Post && path == "/youtubei/v1/player")
+            {
+                var body = request.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+                using var reqDoc = JsonDocument.Parse(body);
+                if (reqDoc.RootElement.TryGetProperty("playbackContext", out var pc) &&
+                    pc.TryGetProperty("contentPlaybackContext", out var cpc) &&
+                    cpc.TryGetProperty("signatureTimestamp", out var stsEl))
+                {
+                    sentSignatureTimestamp = stsEl.GetInt32();
+                }
+
+                return JsonResponse("""
+                {
+                  "playabilityStatus": { "status": "OK" },
+                  "streamingData": {
+                    "expiresInSeconds": "3600",
+                    "adaptiveFormats": [
+                      {
+                        "itag": 135,
+                        "signatureCipher": "s=rawSig1&sp=sig&url=https%3A%2F%2Frr2.googlevideo.com%2Fvideoplayback%3Fitag%3D135%26n%3DrawN1",
+                        "mimeType": "video/mp4; codecs=\"avc1.4d401f\"",
+                        "bitrate": 1000000,
+                        "width": 854,
+                        "height": 480
+                      }
+                    ]
+                  }
+                }
+                """);
+            }
+
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+
+        using var http = new HttpClient(handler);
+        using var client = new YouTubeClient(http, new YouTubeClientOptions { Authentication = StreamingAuthentication() });
+
+        var manifest = await client.Videos.GetStreamManifestAsync(TestVideoId);
+
+        Assert.DoesNotContain("/s/player/05692067/player_es6_tcl.vflset/en_US/base.js", requestedPaths);
+        Assert.Contains("/s/player/05692067/tv-player-ias.vflset/tv-player-ias.js", requestedPaths);
+        Assert.Equal(20788, sentSignatureTimestamp);
+        var video = Assert.Single(manifest.VideoOnlyStreams);
+        Assert.Contains("sig=deciphered_rawSig1", video.Url);
+        Assert.Contains("n=solved_rawN1", video.Url);
+    }
+
     private static YouTubeCookieAuthentication StreamingAuthentication() => YouTubeCookieAuthentication.FromNetscape(
         ".youtube.com\tTRUE\t/\tTRUE\t2147483647\tSAPISID\ttest-sapisid-secret\n");
 

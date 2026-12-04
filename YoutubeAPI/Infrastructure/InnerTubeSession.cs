@@ -367,7 +367,9 @@ internal sealed partial class InnerTubeSession : IDisposable
                 : visitorMatch.Groups[2].Value;
 
         var jsUrlMatch = JsUrlRegex().Match(html);
-        var playerJsUrl = jsUrlMatch.Success ? jsUrlMatch.Groups[1].Value : null;
+        var playerJsUrl = jsUrlMatch.Success
+            ? jsUrlMatch.Groups[1].Value.Replace("\\/", "/", StringComparison.Ordinal)
+            : null;
 
         return (new BootstrapInfo(apiKey, clientVersion, visitorData, playerJsUrl), true);
     }
@@ -653,25 +655,22 @@ internal sealed partial class InnerTubeSession : IDisposable
             if (string.IsNullOrWhiteSpace(jsUrl))
                 return null;
 
-            if (!Uri.TryCreate(BaseYouTubeUri, jsUrl, out var fullUri) ||
-                !fullUri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
-                return null;
+            var candidates = BuildPlayerJsCandidates(jsUrl);
+            PlayerSourceData? fallbackData = null;
 
-            using var request = new HttpRequestMessage(HttpMethod.Get, fullUri);
-            request.Headers.TryAddWithoutValidation("User-Agent", DefaultUserAgent);
+            foreach (var candidateUrl in candidates)
+            {
+                var data = await TryDownloadPlayerSourceAsync(candidateUrl, cancellationToken).ConfigureAwait(false);
+                if (data == null)
+                    continue;
 
-            using var response = await HttpClient
-                .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
-                .ConfigureAwait(false);
-            if (!response.IsSuccessStatusCode)
-                return null;
+                if (HasSupportedCipherSolver(data))
+                    return data;
 
-            var jsContent = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-            if (string.IsNullOrWhiteSpace(jsContent))
-                return null;
+                fallbackData ??= data;
+            }
 
-            var parsed = PlayerSource.Parse(jsContent);
-            return new PlayerSourceData(fullUri.ToString(), jsContent, parsed.CipherManifest);
+            return fallbackData;
         }
         catch (OperationCanceledException)
         {
@@ -681,6 +680,67 @@ internal sealed partial class InnerTubeSession : IDisposable
         {
             return null;
         }
+    }
+
+    private static List<string> BuildPlayerJsCandidates(string jsUrl)
+    {
+        var candidates = new List<string>(4);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+
+        void Add(string url)
+        {
+            if (seen.Add(url))
+                candidates.Add(url);
+        }
+
+        var isUnsupportedVariant = jsUrl.Contains("_tcl", StringComparison.OrdinalIgnoreCase);
+        if (!isUnsupportedVariant)
+            Add(jsUrl);
+
+        var versionMatch = PlayerVersionIdRegex().Match(jsUrl);
+        if (versionMatch.Success)
+        {
+            var versionId = versionMatch.Groups[1].Value;
+            Add($"/s/player/{versionId}/tv-player-ias.vflset/tv-player-ias.js");
+            Add($"/s/player/{versionId}/player_ias.vflset/en_US/base.js");
+            Add($"/s/player/{versionId}/player_es6.vflset/en_US/base.js");
+        }
+
+        if (isUnsupportedVariant)
+            Add(jsUrl);
+
+        return candidates;
+    }
+
+    private async Task<PlayerSourceData?> TryDownloadPlayerSourceAsync(
+        string jsUrl,
+        CancellationToken cancellationToken)
+    {
+        if (!Uri.TryCreate(BaseYouTubeUri, jsUrl, out var fullUri) ||
+            !fullUri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, fullUri);
+        request.Headers.TryAddWithoutValidation("User-Agent", DefaultUserAgent);
+
+        using var response = await HttpClient
+            .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+            .ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode)
+            return null;
+
+        var jsContent = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(jsContent))
+            return null;
+
+        var parsed = PlayerSource.Parse(jsContent);
+        return new PlayerSourceData(fullUri.ToString(), jsContent, parsed.CipherManifest);
+    }
+
+    private static bool HasSupportedCipherSolver(PlayerSourceData data)
+    {
+        return (JsCipherEvaluator.IsAvailable && JsCipherEvaluator.CanDecipher(data.JsContent)) ||
+               data.CipherManifest is { Operations.Count: > 0 };
     }
 
     private async Task<string?> TryExtractJsUrlFromPageAsync(string url, CancellationToken cancellationToken)

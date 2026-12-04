@@ -188,4 +188,149 @@ public class CipherTests
         Assert.Equal("solvedS_A+B/C==", results[0].DecipheredSig);
         Assert.Equal("solvedN_nTok123", results[0].DecipheredN);
     }
+
+    [Fact]
+    public void JsCipherEvaluatorIgnoresNonBuilderAlrConstructorsAndSupportsFunctionDeclarations()
+    {
+        if (!JsCipherEvaluator.IsAvailable) return;
+        const string sampleIasJs = """
+            var _yt_player = {};
+            (function(g) {
+                var window = this;
+                if (!window || typeof window !== "object") {
+                    throw new Error("window is undefined");
+                }
+                g.Q = { call: function() {} };
+                g.oI = function() {};
+                WS = function(a, b, c, d, e, f, h) {
+                    g.Q.call(this);
+                    this.logger = new g.oI("sabr");
+                    this.Gf = { set: function() {} };
+                    this.Gf.set("alr", "yes");
+                    throw new Error("Wrong function matched: WS");
+                };
+                g.Ca = function(u, b) {
+                    const parsed = new URL(u);
+                    this.params = {};
+                    for (const [k, v] of parsed.searchParams.entries()) {
+                        this.params[k] = v;
+                    }
+                    if (this.params["n"]) {
+                        this.params["n"] = "iasN_" + this.params["n"];
+                    }
+                    this.set = function(k, v) { this.params[k] = v; };
+                    this.get = function(k) { return this.params[k]; };
+                };
+                aQ = function(a, b, c) {
+                    b = b === void 0 ? "" : b;
+                    c = c === void 0 ? "" : c;
+                    a = new g.Ca(a, !0);
+                    a.set("alr", "yes");
+                    c && (a.set(b, "iasS_" + c));
+                    return a;
+                };
+            })(_yt_player);
+            """;
+
+        const string sampleTvJs = """
+            var _yt_player = {};
+            (function(g) {
+                var window = this;
+                if (!window || typeof window !== "object") {
+                    throw new Error("window is undefined");
+                }
+                function Ja(u, b) {
+                    const parsed = new URL(u);
+                    this.params = {};
+                    for (const [k, v] of parsed.searchParams.entries()) {
+                        this.params[k] = v;
+                    }
+                    if (this.params["n"]) {
+                        this.params["n"] = "tvN_" + this.params["n"];
+                    }
+                    this.set = function(k, v) { this.params[k] = v; };
+                    this.get = function(k) { return this.params[k]; };
+                }
+                function QQ(a, b, c) {
+                    b = b === void 0 ? "" : b;
+                    c = c === void 0 ? "" : c;
+                    a = new Ja(a, !0);
+                    a.set("alr", "yes");
+                    c && (a.set(b, "tvS_" + c));
+                    return a;
+                }
+            })(_yt_player);
+            """;
+
+        Assert.True(JsCipherEvaluator.CanDecipher(sampleIasJs));
+        Assert.True(JsCipherEvaluator.CanDecipher(sampleTvJs));
+
+        var iasResults = JsCipherEvaluator.DecipherBatch(sampleIasJs, [("rawSig", "rawN")]);
+        Assert.Equal(("iasS_rawSig", "iasN_rawN"), Assert.Single(iasResults));
+
+        var tvResults = JsCipherEvaluator.DecipherBatch(sampleTvJs, [("rawSig", "rawN")]);
+        Assert.Equal(("tvS_rawSig", "tvN_rawN"), Assert.Single(tvResults));
+    }
+
+    [Theory]
+    [InlineData("node")]
+    [InlineData("bun")]
+    [InlineData("deno")]
+    public void JsCipherEvaluatorRunsInGlobalSloppyScopeAcrossEngines(string engine)
+    {
+        if (!IsEngineOnPath(engine))
+            return;
+
+        const string sampleJs = """
+            var _yt_player = {};
+            (function(g) {
+                var window = this;
+                if (!window || typeof window !== "object") {
+                    throw new Error("Context has not been set and window is undefined.");
+                }
+                g.Tb = function(u, b) {
+                    const parsed = new URL(u);
+                    this.params = {};
+                    for (const [k, v] of parsed.searchParams.entries()) {
+                        this.params[k] = v;
+                    }
+                    if (this.params["n"]) {
+                        this.params["n"] = "solved_" + this.params["n"];
+                    }
+                    this.set = function(k, v) { this.params[k] = v; };
+                    this.get = function(k) { return this.params[k]; };
+                };
+                jw = function(a, b = "", c = "") {
+                    a = new g.Tb(a, !0);
+                    a.set("alr", "yes");
+                    c && a.set(b, "sig_" + c);
+                    return a;
+                };
+            })(_yt_player);
+            """;
+
+        var results = JsCipherEvaluator.DecipherBatchWithEngine(engine, sampleJs, [("s1", "n1")]);
+        Assert.Equal(("sig_s1", "solved_n1"), Assert.Single(results));
+    }
+
+    private static bool IsEngineOnPath(string engine)
+    {
+        try
+        {
+            using var proc = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = engine,
+                Arguments = "--version",
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            });
+            return proc != null && proc.WaitForExit(1000) && proc.ExitCode == 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
 }
