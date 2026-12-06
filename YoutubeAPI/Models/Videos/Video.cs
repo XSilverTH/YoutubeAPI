@@ -46,6 +46,9 @@ public sealed record Video(
     /// <summary>Gets the authenticated viewer's playback state, or <c>null</c>.</summary>
     public VideoPlaybackProgress? PlaybackProgress { get; init; }
 
+    /// <summary>Gets structured metadata (category, hashtags, games, music) extracted from YouTube, or <c>null</c>.</summary>
+    public VideoStructuredMetadata? StructuredMetadata { get; init; }
+
 [JsonIgnore]
     internal ModelState<PlaybackTrackingInfo?> Tracking { get; init; }
 
@@ -69,3 +72,21 @@ public sealed record Video(
     public Task ClearRatingAsync(CancellationToken cancellationToken = default) =>
         Owner.RequireClient().Videos.RateAsync(Id, VideoRating.None, cancellationToken);
 }
+
+/// <summary>Represents a structured attribute card such as a game or music track in a video description.</summary>
+public sealed record VideoAttributeItem(
+    string Title,
+    string? Subtitle,
+    string? SecondarySubtitle,
+    Uri? ImageUrl,
+    Uri? TargetUrl,
+    bool IsPortrait);
+
+/// <summary>Represents structured metadata extracted from YouTube's player and watch-next responses.</summary>
+public sealed record VideoStructuredMetadata(
+    string? Category,
+    IReadOnlyList<string> Hashtags,
+    IReadOnlyList<VideoAttributeItem> Games,
+    IReadOnlyList<VideoAttributeItem> Music,
+    bool? IsFamilySafe = null,
+    bool? IsUnlisted = null);

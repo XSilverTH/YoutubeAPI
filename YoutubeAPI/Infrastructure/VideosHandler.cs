@@ -99,6 +99,14 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
                 ? playerData.LiveState
                 : nextData?.LiveState ?? LiveBroadcastState.None;
 
+            var structuredMetadata = new VideoStructuredMetadata(
+                playerData?.Category ?? nextData?.Category,
+                nextData?.Hashtags ?? [],
+                nextData?.Games ?? [],
+                nextData?.Music ?? [],
+                playerData?.IsFamilySafe,
+                playerData?.IsUnlisted);
+
             var video = new Video(
                 videoId,
                 title,
@@ -116,6 +124,7 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
                 liveState)
             {
                 PlaybackProgress = nextData?.PlaybackProgress,
+                StructuredMetadata = structuredMetadata,
                 Tracking = new(playerData?.PlaybackTracking)
             };
 
@@ -365,52 +374,56 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
             IsShort = isShort
         };
 
-        if (!root.TryGetProperty("contents", out var contents) ||
-            !contents.TryGetProperty("twoColumnWatchNextResults", out var watchNext) ||
-            !watchNext.TryGetProperty("results", out var results) ||
-            !results.TryGetProperty("results", out var innerResults) ||
-            !innerResults.TryGetProperty("contents", out var resultItems) ||
-            resultItems.ValueKind != JsonValueKind.Array) return data;
-        foreach (var item in resultItems.EnumerateArray())
-            if (item.TryGetProperty("videoPrimaryInfoRenderer", out var primary))
-            {
-                data.Title = primary.GetText("title");
-                var viewText = primary.GetText("viewCount");
-                data.ViewCount = InnerTubeElement.ParseCount(viewText);
-                var relDate = primary.GetText("dateText");
-                data.PublishedText = relDate;
-                data.PublishedAt = InnerTubeElement.ParseRelativeDate(relDate);
-            }
-            else if (item.TryGetProperty("videoSecondaryInfoRenderer", out var secondary))
-            {
-                if (secondary.TryGetProperty("owner", out var owner) &&
-                    owner.TryGetProperty("videoOwnerRenderer", out var vor))
+        if (root.TryGetProperty("contents", out var contents) &&
+            contents.TryGetProperty("twoColumnWatchNextResults", out var watchNext) &&
+            watchNext.TryGetProperty("results", out var results) &&
+            results.TryGetProperty("results", out var innerResults) &&
+            innerResults.TryGetProperty("contents", out var resultItems) &&
+            resultItems.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in resultItems.EnumerateArray())
+                if (item.TryGetProperty("videoPrimaryInfoRenderer", out var primary))
                 {
-                    data.ChannelTitle = vor.GetText("title");
-                    if (string.IsNullOrWhiteSpace(data.ChannelTitle))
-                        data.ChannelTitle = vor.GetText("attributedTitle");
-                    var subText = vor.GetText("subscriberCountText");
-                    data.SubscriberCount = InnerTubeElement.ParseCount(subText);
-                    data.ChannelThumbnails = vor.GetThumbnails("thumbnail");
-                    data.IsVerified = vor.IsVerified();
-
-                    if (vor.TryGetProperty("navigationEndpoint", out var nav) &&
-                        nav.TryGetProperty("browseEndpoint", out var be) &&
-                        be.TryGetProperty("browseId", out var bid) &&
-                        ChannelId.TryParse(bid.GetString(), out var cid))
-                    {
-                        data.ChannelId = cid;
-                    }
-                    else if (vor.FindBrowseId() is { } foundId && ChannelId.TryParse(foundId, out var parsedCid))
-                    {
-                        data.ChannelId = parsedCid;
-                    }
+                    data.Title = primary.GetText("title");
+                    var viewText = primary.GetText("viewCount");
+                    data.ViewCount = InnerTubeElement.ParseCount(viewText);
+                    var relDate = primary.GetText("dateText");
+                    data.PublishedText = relDate;
+                    data.PublishedAt = InnerTubeElement.ParseRelativeDate(relDate);
+                    ParseSuperTitleHashtags(primary, data.Hashtags);
                 }
-                var desc = secondary.GetText("description");
-                if (string.IsNullOrEmpty(desc)) desc = secondary.GetText("attributedDescription");
-                data.Description = desc;
-            }
+                else if (item.TryGetProperty("videoSecondaryInfoRenderer", out var secondary))
+                {
+                    if (secondary.TryGetProperty("owner", out var owner) &&
+                        owner.TryGetProperty("videoOwnerRenderer", out var vor))
+                    {
+                        data.ChannelTitle = vor.GetText("title");
+                        if (string.IsNullOrWhiteSpace(data.ChannelTitle))
+                            data.ChannelTitle = vor.GetText("attributedTitle");
+                        var subText = vor.GetText("subscriberCountText");
+                        data.SubscriberCount = InnerTubeElement.ParseCount(subText);
+                        data.ChannelThumbnails = vor.GetThumbnails("thumbnail");
+                        data.IsVerified = vor.IsVerified();
 
+                        if (vor.TryGetProperty("navigationEndpoint", out var nav) &&
+                            nav.TryGetProperty("browseEndpoint", out var be) &&
+                            be.TryGetProperty("browseId", out var bid) &&
+                            ChannelId.TryParse(bid.GetString(), out var cid))
+                        {
+                            data.ChannelId = cid;
+                        }
+                        else if (vor.FindBrowseId() is { } foundId && ChannelId.TryParse(foundId, out var parsedCid))
+                        {
+                            data.ChannelId = parsedCid;
+                        }
+                    }
+                    var desc = secondary.GetText("description");
+                    if (string.IsNullOrEmpty(desc)) desc = secondary.GetText("attributedDescription");
+                    data.Description = desc;
+                }
+        }
+
+        ParseStructuredDescriptionPanels(root, data);
         return data;
     }
 
@@ -708,6 +721,234 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
         public VideoPlaybackProgress? PlaybackProgress { get; set; }
         public LiveBroadcastState LiveState { get; } = LiveBroadcastState.None;
         public bool IsShort { get; set; }
+        public string? Category { get; set; }
+        public List<string> Hashtags { get; } = [];
+        public List<VideoAttributeItem> Games { get; } = [];
+        public List<VideoAttributeItem> Music { get; } = [];
+    }
+
+    private static void ParseSuperTitleHashtags(JsonElement primary, List<string> hashtags)
+    {
+        if (!primary.TryGetProperty("superTitleLink", out var stl) ||
+            !stl.TryGetProperty("runs", out var runs) ||
+            runs.ValueKind != JsonValueKind.Array)
+            return;
+
+        foreach (var run in runs.EnumerateArray())
+        {
+            var text = run.TryGetProperty("text", out var t) ? t.GetString()?.Trim() : null;
+            if (string.IsNullOrWhiteSpace(text) || !text.StartsWith('#'))
+                continue;
+            var tag = text.TrimStart('#').Trim();
+            if (!string.IsNullOrWhiteSpace(tag) &&
+                !hashtags.Contains(tag, StringComparer.OrdinalIgnoreCase))
+                hashtags.Add(tag);
+        }
+    }
+
+    private static void ParseStructuredDescriptionPanels(JsonElement root, NextVideoData data)
+    {
+        if (!root.TryGetProperty("engagementPanels", out var panels) ||
+            panels.ValueKind != JsonValueKind.Array)
+            return;
+
+        foreach (var panel in panels.EnumerateArray())
+        {
+            if (!panel.TryGetProperty("engagementPanelSectionListRenderer", out var renderer))
+                continue;
+            var pid = renderer.TryGetProperty("panelIdentifier", out var pidEl) ? pidEl.GetString() : null;
+            if (!string.Equals(pid, "engagement-panel-structured-description", StringComparison.Ordinal))
+                continue;
+            if (!renderer.TryGetProperty("content", out var content) ||
+                !content.TryGetProperty("structuredDescriptionContentRenderer", out var sdcr) ||
+                !sdcr.TryGetProperty("items", out var items) ||
+                items.ValueKind != JsonValueKind.Array)
+                continue;
+
+            foreach (var item in items.EnumerateArray())
+            {
+                if (item.TryGetProperty("videoAttributesSectionViewModel", out var attrSection))
+                    ParseVideoAttributesSection(attrSection, data);
+
+                if (item.TryGetProperty("horizontalCardListRenderer", out var cardList))
+                    ParseHorizontalCardList(cardList, data);
+
+                if (item.TryGetProperty("videoDescriptionMusicSectionRenderer", out var musicSection))
+                    ParseLegacyMusicSection(musicSection, data);
+            }
+        }
+    }
+
+    private static void ParseVideoAttributesSection(JsonElement section, NextVideoData data)
+    {
+        var header = section.TryGetProperty("headerTitle", out var ht) ? ht.GetString() : null;
+        if (!section.TryGetProperty("videoAttributeViewModels", out var vms) ||
+            vms.ValueKind != JsonValueKind.Array)
+            return;
+
+        var isGameSection = header?.Contains("Game", StringComparison.OrdinalIgnoreCase) == true;
+        var isMusicSection = header?.Contains("Music", StringComparison.OrdinalIgnoreCase) == true ||
+                             header?.Contains("Song", StringComparison.OrdinalIgnoreCase) == true;
+        if (!isGameSection && !isMusicSection)
+            return;
+
+        foreach (var vmWrapper in vms.EnumerateArray())
+        {
+            if (!vmWrapper.TryGetProperty("videoAttributeViewModel", out var vm))
+                continue;
+            if (ParseVideoAttributeViewModel(vm) is not { } attr)
+                continue;
+
+            if (isGameSection)
+                data.Games.Add(attr);
+            else
+                data.Music.Add(attr);
+        }
+    }
+
+    private static void ParseHorizontalCardList(JsonElement cardList, NextVideoData data)
+    {
+        var header = cardList.TryGetProperty("header", out var hdr) &&
+                     hdr.TryGetProperty("richListHeaderRenderer", out var rlhr)
+            ? rlhr.GetText("title")
+            : null;
+        var isGame = header?.Contains("Game", StringComparison.OrdinalIgnoreCase) == true;
+        var isMusic = header?.Contains("Music", StringComparison.OrdinalIgnoreCase) == true ||
+                      header?.Contains("Song", StringComparison.OrdinalIgnoreCase) == true ||
+                      string.IsNullOrWhiteSpace(header);
+        if (!isGame && !isMusic)
+            return;
+
+        if (!cardList.TryGetProperty("cards", out var cards) ||
+            cards.ValueKind != JsonValueKind.Array)
+            return;
+
+        foreach (var card in cards.EnumerateArray())
+        {
+            if (!card.TryGetProperty("videoAttributeViewModel", out var vm))
+                continue;
+            if (ParseVideoAttributeViewModel(vm) is not { } attr)
+                continue;
+
+            if (isGame)
+                data.Games.Add(attr);
+            else if (!attr.IsPortrait)
+                data.Music.Add(attr);
+        }
+    }
+
+    private static void ParseLegacyMusicSection(JsonElement musicSection, NextVideoData data)
+    {
+        if (!musicSection.TryGetProperty("carouselLockups", out var lockups) ||
+            lockups.ValueKind != JsonValueKind.Array)
+            return;
+
+        foreach (var lockup in lockups.EnumerateArray())
+        {
+            if (!lockup.TryGetProperty("carouselLockupRenderer", out var clr))
+                continue;
+
+            string? song = null;
+            string? artist = null;
+            string? album = null;
+            Uri? targetUrl = null;
+            Uri? imageUrl = null;
+
+            if (clr.TryGetProperty("videoLockup", out var vl) &&
+                vl.TryGetProperty("compactVideoRenderer", out var cvr))
+            {
+                song = cvr.GetText("title");
+                var thumbs = cvr.GetThumbnails("thumbnail");
+                if (thumbs.Count > 0)
+                    imageUrl = thumbs[^1].Url;
+                if (cvr.TryGetProperty("videoId", out var vidEl) && vidEl.GetString() is { } vid &&
+                    !string.IsNullOrWhiteSpace(vid))
+                    targetUrl = new Uri($"https://www.youtube.com/watch?v={vid}");
+            }
+
+            if (clr.TryGetProperty("infoRows", out var rows) && rows.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var row in rows.EnumerateArray())
+                {
+                    if (!row.TryGetProperty("infoRowRenderer", out var irr))
+                        continue;
+                    var rowTitle = irr.GetText("title");
+                    var rowVal = irr.GetText("defaultMetadata");
+                    if (string.IsNullOrWhiteSpace(rowVal))
+                        rowVal = irr.GetText("expandedMetadata");
+                    if (string.IsNullOrWhiteSpace(rowVal))
+                        continue;
+
+                    if (rowTitle.Contains("Song", StringComparison.OrdinalIgnoreCase))
+                        song ??= rowVal;
+                    else if (rowTitle.Contains("Artist", StringComparison.OrdinalIgnoreCase))
+                        artist ??= rowVal;
+                    else if (rowTitle.Contains("Album", StringComparison.OrdinalIgnoreCase))
+                        album ??= rowVal;
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(song))
+                data.Music.Add(new VideoAttributeItem(song, artist, album, imageUrl, targetUrl, IsPortrait: false));
+        }
+    }
+
+    private static VideoAttributeItem? ParseVideoAttributeViewModel(JsonElement vm)
+    {
+        var title = vm.TryGetProperty("title", out var tEl) ? tEl.GetString() : null;
+        if (string.IsNullOrWhiteSpace(title))
+            return null;
+
+        var subtitle = vm.TryGetProperty("subtitle", out var sEl) ? sEl.GetString() : null;
+        var secondarySubtitle = vm.TryGetProperty("secondarySubtitle", out var ssEl) &&
+                                ssEl.TryGetProperty("content", out var sscEl)
+            ? sscEl.GetString()
+            : null;
+        var imageStyle = vm.TryGetProperty("imageStyle", out var isEl) ? isEl.GetString() : null;
+        var isPortrait = string.Equals(imageStyle, "VIDEO_ATTRIBUTE_IMAGE_STYLE_PORTRAIT", StringComparison.Ordinal);
+
+        Uri? imageUrl = null;
+        if (vm.TryGetProperty("image", out var imgEl) &&
+            imgEl.TryGetProperty("sources", out var sources) &&
+            sources.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var src in sources.EnumerateArray())
+            {
+                if (src.TryGetProperty("url", out var urlEl) &&
+                    Uri.TryCreate(urlEl.GetString(), UriKind.Absolute, out var parsedUrl))
+                    imageUrl = parsedUrl;
+            }
+        }
+
+        Uri? targetUrl = null;
+        if (vm.TryGetProperty("onTap", out var onTap) &&
+            onTap.TryGetProperty("innertubeCommand", out var cmd))
+        {
+            if (cmd.TryGetProperty("commandMetadata", out var cm) &&
+                cm.TryGetProperty("webCommandMetadata", out var wcm) &&
+                wcm.TryGetProperty("url", out var relUrl) &&
+                relUrl.GetString() is { } rel &&
+                !string.IsNullOrWhiteSpace(rel))
+            {
+                Uri.TryCreate(new Uri("https://www.youtube.com"), rel, out targetUrl);
+            }
+            else if (cmd.TryGetProperty("browseEndpoint", out var be) &&
+                     be.TryGetProperty("browseId", out var bid) &&
+                     bid.GetString() is { } b &&
+                     !string.IsNullOrWhiteSpace(b))
+            {
+                targetUrl = new Uri($"https://www.youtube.com/channel/{b}");
+            }
+            else if (cmd.TryGetProperty("watchEndpoint", out var we) &&
+                     we.TryGetProperty("videoId", out var wid) &&
+                     wid.GetString() is { } w &&
+                     !string.IsNullOrWhiteSpace(w))
+            {
+                targetUrl = new Uri($"https://www.youtube.com/watch?v={w}");
+            }
+        }
+
+        return new VideoAttributeItem(title, subtitle, secondarySubtitle, imageUrl, targetUrl, isPortrait);
     }
 
     private static PlayerVideoData ParsePlayerResponse(JsonElement root)
@@ -832,6 +1073,24 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
                 data.LikeCount = lc;
             }
 
+            if (pmr.TryGetProperty("category", out var catEl) && catEl.GetString() is { } category &&
+                !string.IsNullOrWhiteSpace(category))
+            {
+                data.Category = category;
+            }
+
+            if (pmr.TryGetProperty("isFamilySafe", out var ifsEl) &&
+                (ifsEl.ValueKind == JsonValueKind.True || ifsEl.ValueKind == JsonValueKind.False))
+            {
+                data.IsFamilySafe = ifsEl.GetBoolean();
+            }
+
+            if (pmr.TryGetProperty("isUnlisted", out var iuEl) &&
+                (iuEl.ValueKind == JsonValueKind.True || iuEl.ValueKind == JsonValueKind.False))
+            {
+                data.IsUnlisted = iuEl.GetBoolean();
+            }
+
             if (pmr.TryGetProperty("isLiveBroadcast", out var ilbEl) && ilbEl.GetBoolean())
             {
                 data.LiveState = LiveBroadcastState.Live;
@@ -925,5 +1184,8 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
         public string? PlayabilityStatus { get; set; }
         public string? PlayabilityReason { get; set; }
         public PlaybackTrackingInfo? PlaybackTracking { get; set; }
+        public string? Category { get; set; }
+        public bool? IsFamilySafe { get; set; }
+        public bool? IsUnlisted { get; set; }
     }
 }
