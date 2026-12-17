@@ -125,6 +125,7 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
             {
                 PlaybackProgress = nextData?.PlaybackProgress,
                 StructuredMetadata = structuredMetadata,
+                Chapters = nextData?.Chapters ?? [],
                 Tracking = new(playerData?.PlaybackTracking)
             };
 
@@ -424,6 +425,7 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
         }
 
         ParseStructuredDescriptionPanels(root, data);
+        ParseChapters(root, data);
         return data;
     }
 
@@ -725,6 +727,7 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
         public List<string> Hashtags { get; } = [];
         public List<VideoAttributeItem> Games { get; } = [];
         public List<VideoAttributeItem> Music { get; } = [];
+        public List<VideoChapter> Chapters { get; } = [];
     }
 
     private static void ParseSuperTitleHashtags(JsonElement primary, List<string> hashtags)
@@ -777,6 +780,230 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
                     ParseLegacyMusicSection(musicSection, data);
             }
         }
+    }
+
+    private static void ParseChapters(JsonElement root, NextVideoData data)
+    {
+        var chapters = ParsePlayerBarChapters(root);
+        if (chapters.Count == 0)
+            chapters = ParseMacroMarkersPanels(root);
+
+        if (chapters.Count == 0)
+            return;
+
+        chapters.Sort(static (a, b) => a.Start.CompareTo(b.Start));
+        foreach (var chapter in chapters)
+        {
+            if (data.Chapters.Count > 0 && chapter.Start <= data.Chapters[^1].Start)
+                continue;
+            data.Chapters.Add(chapter);
+        }
+    }
+
+    private static List<VideoChapter> ParsePlayerBarChapters(JsonElement root)
+    {
+        if (!root.TryGetProperty("playerOverlays", out var overlays) ||
+            !overlays.TryGetProperty("playerOverlayRenderer", out var overlayRenderer) ||
+            !overlayRenderer.TryGetProperty("decoratedPlayerBarRenderer", out var outerBar) ||
+            !outerBar.TryGetProperty("decoratedPlayerBarRenderer", out var innerBar) ||
+            !innerBar.TryGetProperty("playerBar", out var playerBar) ||
+            !playerBar.TryGetProperty("multiMarkersPlayerBarRenderer", out var multiBar) ||
+            !multiBar.TryGetProperty("markersMap", out var markersMap) ||
+            markersMap.ValueKind != JsonValueKind.Array)
+            return [];
+
+        List<VideoChapter>? autoChapters = null;
+
+        foreach (var entry in markersMap.EnumerateArray())
+        {
+            var key = entry.TryGetProperty("key", out var keyEl) ? keyEl.GetString() : null;
+            var isDescription = string.Equals(key, "DESCRIPTION_CHAPTERS", StringComparison.Ordinal) ||
+                                string.Equals(key, "CHAPTERS", StringComparison.Ordinal);
+            var isAuto = string.Equals(key, "AUTO_CHAPTERS", StringComparison.Ordinal);
+            if (!isDescription && !isAuto)
+                continue;
+
+            if (!entry.TryGetProperty("value", out var value) ||
+                !value.TryGetProperty("chapters", out var chaptersArr) ||
+                chaptersArr.ValueKind != JsonValueKind.Array)
+                continue;
+
+            var parsed = new List<VideoChapter>();
+            foreach (var item in chaptersArr.EnumerateArray())
+            {
+                if (!item.TryGetProperty("chapterRenderer", out var cr))
+                    continue;
+                if (!TryReadMilliseconds(cr, "timeRangeStartMillis", out var start))
+                    continue;
+                var title = cr.GetText("title") ?? string.Empty;
+                parsed.Add(new VideoChapter(start, title.Trim()));
+            }
+
+            if (parsed.Count == 0)
+                continue;
+
+            if (isDescription)
+                return parsed;
+
+            autoChapters ??= parsed;
+        }
+
+        return autoChapters ?? [];
+    }
+
+    private static List<VideoChapter> ParseMacroMarkersPanels(JsonElement root)
+    {
+        if (!root.TryGetProperty("engagementPanels", out var panels) ||
+            panels.ValueKind != JsonValueKind.Array)
+            return [];
+
+        List<VideoChapter>? autoChapters = null;
+
+        foreach (var panel in panels.EnumerateArray())
+        {
+            if (!panel.TryGetProperty("engagementPanelSectionListRenderer", out var renderer))
+                continue;
+
+            var pid = renderer.TryGetProperty("panelIdentifier", out var pidEl) ? pidEl.GetString() : null;
+            var isAutoPanel = pid?.Contains("auto-chapters", StringComparison.OrdinalIgnoreCase) == true;
+
+            if (!renderer.TryGetProperty("content", out var content))
+                continue;
+
+            if (content.TryGetProperty("macroMarkersListRenderer", out var listRenderer) &&
+                listRenderer.TryGetProperty("contents", out var contents) &&
+                contents.ValueKind == JsonValueKind.Array)
+            {
+                var parsed = ParseMacroMarkersItems(contents);
+                if (parsed.Count > 0)
+                {
+                    if (!isAutoPanel)
+                        return parsed;
+                    autoChapters ??= parsed;
+                }
+            }
+            else if (content.TryGetProperty("structuredDescriptionContentRenderer", out var sdcr) &&
+                     sdcr.TryGetProperty("items", out var items) &&
+                     items.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in items.EnumerateArray())
+                {
+                    if (item.TryGetProperty("horizontalCardListRenderer", out var cardList) &&
+                        cardList.TryGetProperty("cards", out var cards) &&
+                        cards.ValueKind == JsonValueKind.Array)
+                    {
+                        var parsed = ParseMacroMarkersItems(cards);
+                        if (parsed.Count > 0)
+                            autoChapters ??= parsed;
+                    }
+                }
+            }
+        }
+
+        return autoChapters ?? [];
+    }
+
+    private static List<VideoChapter> ParseMacroMarkersItems(JsonElement items)
+    {
+        var result = new List<VideoChapter>();
+        foreach (var item in items.EnumerateArray())
+        {
+            if (!item.TryGetProperty("macroMarkersListItemRenderer", out var marker))
+                continue;
+
+            TimeSpan start;
+            if (TryReadWatchEndpointStartSeconds(marker, out var endpointStart))
+                start = endpointStart;
+            else if (TryParseClockTimestamp(marker.GetText("timeDescription"), out var parsedClock))
+                start = parsedClock;
+            else
+                continue;
+
+            var title = marker.GetText("title") ?? string.Empty;
+            result.Add(new VideoChapter(start, title.Trim()));
+        }
+
+        return result;
+    }
+
+    private static bool TryReadMilliseconds(JsonElement element, string propertyName, out TimeSpan result)
+    {
+        result = TimeSpan.Zero;
+        if (!element.TryGetProperty(propertyName, out var prop))
+            return false;
+
+        if (prop.ValueKind == JsonValueKind.Number && prop.TryGetInt64(out var ms) && ms >= 0)
+        {
+            result = TimeSpan.FromMilliseconds(ms);
+            return true;
+        }
+
+        if (prop.ValueKind == JsonValueKind.String &&
+            long.TryParse(prop.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedMs) &&
+            parsedMs >= 0)
+        {
+            result = TimeSpan.FromMilliseconds(parsedMs);
+            return true;
+        }
+
+        return false;
+    }
+
+    private static bool TryReadWatchEndpointStartSeconds(JsonElement marker, out TimeSpan result)
+    {
+        result = TimeSpan.Zero;
+        if (!marker.TryGetProperty("onTap", out var onTap) ||
+            !onTap.TryGetProperty("watchEndpoint", out var endpoint) ||
+            !endpoint.TryGetProperty("startTimeSeconds", out var secProp))
+            return false;
+
+        if (secProp.ValueKind == JsonValueKind.Number && secProp.TryGetDouble(out var sec) && sec >= 0)
+        {
+            result = TimeSpan.FromSeconds(sec);
+            return true;
+        }
+
+        if (secProp.ValueKind == JsonValueKind.String &&
+            double.TryParse(secProp.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var parsedSec) &&
+            parsedSec >= 0)
+        {
+            result = TimeSpan.FromSeconds(parsedSec);
+            return true;
+        }
+
+        return false;
+    }
+
+    private static bool TryParseClockTimestamp(string? text, out TimeSpan result)
+    {
+        result = TimeSpan.Zero;
+        if (string.IsNullOrWhiteSpace(text))
+            return false;
+
+        var parts = text.Trim().Split(':');
+        if (parts.Length is < 2 or > 3)
+            return false;
+
+        if (parts.Length == 2 &&
+            int.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out var m) &&
+            int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out var s) &&
+            m >= 0 && s is >= 0 and < 60)
+        {
+            result = new TimeSpan(0, m, s);
+            return true;
+        }
+
+        if (parts.Length == 3 &&
+            int.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out var h) &&
+            int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out var m3) &&
+            int.TryParse(parts[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out var s3) &&
+            h >= 0 && m3 is >= 0 and < 60 && s3 is >= 0 and < 60)
+        {
+            result = new TimeSpan(h, m3, s3);
+            return true;
+        }
+
+        return false;
     }
 
     private static void ParseVideoAttributesSection(JsonElement section, NextVideoData data)

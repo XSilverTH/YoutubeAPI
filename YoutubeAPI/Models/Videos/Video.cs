@@ -49,6 +49,9 @@ public sealed record Video(
     /// <summary>Gets structured metadata (category, hashtags, games, music) extracted from YouTube, or <c>null</c>.</summary>
     public VideoStructuredMetadata? StructuredMetadata { get; init; }
 
+    /// <summary>Gets chapters extracted from YouTube's player bar or macro-markers panel.</summary>
+    public IReadOnlyList<VideoChapter> Chapters { get; init; } = [];
+
 [JsonIgnore]
     internal ModelState<PlaybackTrackingInfo?> Tracking { get; init; }
 
@@ -81,6 +84,9 @@ public sealed record VideoAttributeItem(
     Uri? ImageUrl,
     Uri? TargetUrl,
     bool IsPortrait);
+
+/// <summary>Represents a video chapter with its start timestamp and title.</summary>
+public sealed record VideoChapter(TimeSpan Start, string Title);
 
 /// <summary>Represents structured metadata extracted from YouTube's player and watch-next responses.</summary>
 public sealed record VideoStructuredMetadata(
