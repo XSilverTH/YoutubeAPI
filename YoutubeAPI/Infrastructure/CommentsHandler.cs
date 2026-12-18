@@ -574,7 +574,7 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
         return null;
     }
 
-    private static Page<CommentThread, CommentThreadsContinuation> ParseCommentThreadsResponse(
+    internal static Page<CommentThread, CommentThreadsContinuation> ParseCommentThreadsResponse(
         JsonElement root,
         string? videoId,
         CommentSort sort)
@@ -617,7 +617,7 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
         return new Page<CommentThread, CommentThreadsContinuation>(threads, next);
     }
 
-    private static Page<Comment, CommentRepliesContinuation> ParseCommentRepliesResponse(
+    internal static Page<Comment, CommentRepliesContinuation> ParseCommentRepliesResponse(
         JsonElement root,
         string? target)
     {
@@ -881,7 +881,7 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
 
         var hasViewModel = cvm.ValueKind == JsonValueKind.Object;
         var isPinned = hasViewModel && cvm.TryGetProperty("pinnedText", out var pt) && !string.IsNullOrEmpty(pt.GetString());
-        var isHearted = toolbar.TryGetProperty("heartActiveTooltip", out _);
+        var isHearted = toolbar.ValueKind == JsonValueKind.Object && toolbar.TryGetProperty("heartActiveTooltip", out _);
         var isEdited = text.Contains("(edited)", StringComparison.OrdinalIgnoreCase);
 
         var isLiked = false;
@@ -925,11 +925,13 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
               sk2.TryGetProperty("commentSurfaceKey", out var csk2)
                 ? csk2.GetString()
                 : null;
+        Thumbnail? gif = null;
         if (!string.IsNullOrEmpty(commentSurfaceKey) &&
             entityMap.TryGetValue(commentSurfaceKey, out var commentSurfaceEntity))
         {
             (updateAction, deleteAction) = ExtractManagementActions(commentSurfaceEntity);
             replyAction = ExtractCreateReplyParams(commentSurfaceEntity);
+            gif = ParseCommentGif(commentSurfaceEntity);
         }
 
         if (toolbarSurfaceEntity.ValueKind == JsonValueKind.Object)
@@ -976,7 +978,53 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
             isHearted,
             isEdited,
             isLiked,
-            new CommentActions(likeAction, unlikeAction, updateAction, deleteAction, replyAction));
+            new CommentActions(likeAction, unlikeAction, updateAction, deleteAction, replyAction))
+        {
+            Gif = gif
+        };
+    }
+
+    private static Thumbnail? ParseCommentGif(JsonElement commentSurfaceEntity)
+    {
+        var attachment = commentSurfaceEntity.GetPropertyOrDefault("imageAttachmentViewModel")
+            .GetPropertyOrDefault("commentImageAttachmentViewModel");
+        var image = attachment.GetPropertyOrDefault("image");
+        if (!string.Equals(
+                image.GetText("imageFormatHint"),
+                "IMAGE_FORMAT_ANIMATED_WEBP",
+                StringComparison.Ordinal))
+            return null;
+
+        var sources = image.GetPropertyOrDefault("sources");
+        if (sources.ValueKind != JsonValueKind.Array)
+            return null;
+
+        foreach (var source in sources.EnumerateArray())
+        {
+            if (source.ValueKind != JsonValueKind.Object ||
+                !source.TryGetProperty("url", out var urlElement) ||
+                urlElement.ValueKind != JsonValueKind.String ||
+                !Uri.TryCreate(urlElement.GetString(), UriKind.Absolute, out var uri) ||
+                !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            var width = source.TryGetProperty("width", out var widthElement) &&
+                        widthElement.TryGetInt32(out var sourceWidth)
+                ? sourceWidth
+                : attachment.GetPropertyOrDefault("width").TryGetInt32(out var attachmentWidth)
+                    ? attachmentWidth
+                    : 0;
+            var height = source.TryGetProperty("height", out var heightElement) &&
+                         heightElement.TryGetInt32(out var sourceHeight)
+                ? sourceHeight
+                : attachment.GetPropertyOrDefault("height").TryGetInt32(out var attachmentHeight)
+                    ? attachmentHeight
+                    : 0;
+
+            return new Thumbnail(uri, width, height);
+        }
+
+        return null;
     }
 
     internal static string? ExtractCreateReplyParams(JsonElement element, int depth = 0)

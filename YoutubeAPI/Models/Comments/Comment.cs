@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using YoutubeAPI.Infrastructure;
+using YoutubeAPI.Models.Common;
 using YoutubeAPI.Models.ValueTypes;
 
 namespace YoutubeAPI.Models.Comments;
@@ -25,6 +26,11 @@ public sealed record Comment(
 {
     [JsonIgnore]
     internal ModelState<CommentActions> Actions { get; init; }
+
+    /// <summary>
+    ///     The animated image attachment, when the comment includes one.
+    /// </summary>
+    public Thumbnail? Gif { get; init; }
 
     [JsonIgnore]
     internal ModelState<YouTubeClient?> Owner { get; set; }

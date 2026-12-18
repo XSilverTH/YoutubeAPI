@@ -1,6 +1,8 @@
 using System.Text.Json;
 using Xunit;
 using YoutubeAPI.Infrastructure;
+using YoutubeAPI.Models.Common;
+using YoutubeAPI.Models.Enums;
 
 namespace YoutubeAPI.Tests;
 
@@ -199,6 +201,169 @@ public class ParserTests
 
         var token = CommentsHandler.ExtractCreateReplyParams(doc.RootElement);
         Assert.Equal("reply-token-123", token);
+    }
+
+    [Fact]
+    public void ParseSurfaceEntityGifForTopLevelCommentsAndReplies()
+    {
+        const string entities = """
+            "frameworkUpdates": {
+              "entityBatchUpdate": {
+                "mutations": [
+                  {
+                    "entityKey": "comment-key",
+                    "payload": {
+                      "commentEntityPayload": {
+                        "properties": {
+                          "commentId": "UgxTestComment1",
+                          "content": {"content": ""},
+                          "publishedTime": "1 day ago"
+                        },
+                        "author": {"displayName": "Test author"}
+                      }
+                    }
+                  },
+                  {
+                    "entityKey": "surface-key",
+                    "payload": {
+                      "commentSurfaceEntityPayload": {
+                        "key": "surface-key",
+                        "imageAttachmentViewModel": {
+                          "commentImageAttachmentViewModel": {
+                            "width": 498,
+                            "height": 432,
+                            "image": {
+                              "sources": [{
+                                "url": "https://images.example.invalid/animated.webp?sqp=example&rs=signed",
+                                "width": 498,
+                                "height": 432
+                              }],
+                              "imageFormatHint": "IMAGE_FORMAT_ANIMATED_WEBP"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+            """;
+        var threadResponse = $$"""
+            {
+              {{entities}},
+              "onResponseReceivedEndpoints": [{
+                "appendContinuationItemsAction": {
+                  "continuationItems": [{
+                    "commentThreadRenderer": {
+                      "commentViewModel": {
+                        "commentViewModel": {
+                          "commentId": "UgxTestComment1",
+                          "commentKey": "comment-key",
+                          "commentSurfaceKey": "surface-key"
+                        }
+                      }
+                    }
+                  }]
+                }
+              }]
+            }
+            """;
+
+        using var threadsDoc = JsonDocument.Parse(threadResponse);
+        var threadPage = CommentsHandler.ParseCommentThreadsResponse(
+            threadsDoc.RootElement, "video-id", CommentSort.Top);
+
+        var topLevel = Assert.Single(threadPage.Items).TopLevelComment;
+        Assert.Equal("", topLevel.Text);
+        var topLevelGif = Assert.IsType<Thumbnail>(topLevel.Gif);
+        Assert.Equal("https://images.example.invalid/animated.webp?sqp=example&rs=signed", topLevelGif.Url.ToString());
+        Assert.Equal(498, topLevelGif.Width);
+        Assert.Equal(432, topLevelGif.Height);
+
+        var repliesResponse = $$"""
+            {
+              {{entities}},
+              "onResponseReceivedEndpoints": [{
+                "appendContinuationItemsAction": {
+                  "continuationItems": [{
+                    "commentViewModel": {
+                      "commentId": "UgxTestComment1",
+                      "commentKey": "comment-key",
+                      "commentSurfaceKey": "surface-key"
+                    }
+                  }]
+                }
+              }]
+            }
+            """;
+        using var repliesDoc = JsonDocument.Parse(repliesResponse);
+        var repliesPage = CommentsHandler.ParseCommentRepliesResponse(repliesDoc.RootElement, "parent-id");
+
+        var reply = Assert.Single(repliesPage.Items);
+        Assert.Equal("", reply.Text);
+        Assert.Equal(topLevelGif, reply.Gif);
+    }
+
+    [Theory]
+    [InlineData("""{"commentImageAttachmentViewModel":{"image":{"imageFormatHint":"IMAGE_FORMAT_ANIMATED_WEBP","sources":"invalid"}}}""")]
+    [InlineData("""{"commentImageAttachmentViewModel":{"image":{"imageFormatHint":"IMAGE_FORMAT_ANIMATED_WEBP","sources":[{"url":"http://images.example.invalid/gif.webp"}]}}}""")]
+    [InlineData("""{"commentImageAttachmentViewModel":{"image":{"imageFormatHint":"IMAGE_FORMAT_WEBP","sources":[{"url":"https://images.example.invalid/image.webp"}]}}}""")]
+    [InlineData("{}")]
+    public void ParseSurfaceEntityHandlesMissingOrMalformedGifAttachments(string attachment)
+    {
+        var response = $$"""
+            {
+              "frameworkUpdates": {
+                "entityBatchUpdate": {
+                  "mutations": [{
+                    "entityKey": "comment-key",
+                    "payload": {
+                      "commentEntityPayload": {
+                        "key": "comment-key",
+                        "properties": {
+                          "commentId": "UgxTestComment2",
+                          "content": {"content": "Still readable"}
+                        },
+                        "author": {"displayName": "Test author"}
+                      }
+                    }
+                  }, {
+                    "entityKey": "surface-key",
+                    "payload": {
+                      "commentSurfaceEntityPayload": {
+                        "key": "surface-key",
+                        "imageAttachmentViewModel": {{attachment}}
+                      }
+                    }
+                  }]
+                }
+              },
+              "onResponseReceivedEndpoints": [{
+                "appendContinuationItemsAction": {
+                  "continuationItems": [{
+                    "commentThreadRenderer": {
+                      "commentViewModel": {
+                        "commentViewModel": {
+                          "commentId": "UgxTestComment2",
+                          "commentKey": "comment-key",
+                          "commentSurfaceKey": "surface-key"
+                        }
+                      }
+                    }
+                  }]
+                }
+              }]
+            }
+            """;
+
+        using var doc = JsonDocument.Parse(response);
+        var page = CommentsHandler.ParseCommentThreadsResponse(
+            doc.RootElement, "video-id", CommentSort.Top);
+
+        var comment = Assert.Single(page.Items).TopLevelComment;
+        Assert.Equal("Still readable", comment.Text);
+        Assert.Null(comment.Gif);
     }
 
     [Fact]
