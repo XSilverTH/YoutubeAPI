@@ -187,6 +187,8 @@ await foreach (var item in yt.Playlists.GetItemsAsync(playlistId, cancellationTo
 
 ## Stream manifests and transcripts
 
+Some videos require a JavaScript runtime for playback and downloads. Install Node.js and make sure `node` is on `PATH` before starting the application. On Linux, YoutubeAPI can also use the `jsc` shell supplied by WebKitGTK.
+
 `Videos.GetStreamManifestAsync(videoId)` returns stream metadata, including available audio, video, and muxed stream information and caption tracks. Transcript enumeration is available through the video transcript methods. `YoutubeAPI.Downloads` can select and download supported streams, with optional ffmpeg processing; the API does not record live HLS/DASH streams.
 
 ## Optional cookie authentication

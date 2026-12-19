@@ -65,6 +65,7 @@ internal static partial class StreamManifestExtractor
         string? authFailureStatus = null;
         string? authFailureReason = null;
         var anyAuthClientReturnedOk = false;
+        var unresolvedChallenge = false;
         string? lastFailureStatus = null;
         string? lastFailureReason = null;
         Exception? lastRequestException = null;
@@ -177,13 +178,22 @@ internal static partial class StreamManifestExtractor
                 if (isAuthenticated && client.SupportsWebAuth)
                     anyAuthClientReturnedOk = true;
 
-                var manifest = TryBuildManifest(session, root, client, playerSource);
+                var manifest = TryBuildManifest(session, root, client, playerSource, out var challengeFailed);
                 if (manifest != null)
                     return manifest;
+
+                unresolvedChallenge |= challengeFailed;
 
                 lastFailureStatus ??= "UNPLAYABLE";
                 lastFailureReason ??= reason ?? "No playable streams found in player response.";
             }
+        }
+
+        if (unresolvedChallenge)
+        {
+            throw new ResourceUnavailableException(JsCipherEvaluator.IsAvailable
+                ? "Could not resolve the YouTube player JavaScript challenge for this video."
+                : "This video requires a JavaScript runtime. Install Node.js, make sure node is on PATH, and restart the application.");
         }
 
         if (isAuthenticated)
@@ -238,7 +248,7 @@ internal static partial class StreamManifestExtractor
             var root = doc.RootElement;
             var (status, _) = ParsePlayability(root);
             return IsPlayableStatus(status)
-                ? TryBuildManifest(session, root, client, playerSource, usedExperimentalFastStartup: true)
+                ? TryBuildManifest(session, root, client, playerSource, out _, usedExperimentalFastStartup: true)
                 : null;
         }
         catch (YouTubeException ex) when (ex is not RateLimitedException)
@@ -258,13 +268,15 @@ internal static partial class StreamManifestExtractor
     private static bool IsPlayableStatus(string? status) =>
         string.IsNullOrEmpty(status) || string.Equals(status, "OK", StringComparison.OrdinalIgnoreCase);
 
-    internal static StreamManifest? TryBuildManifest(
+    private static StreamManifest? TryBuildManifest(
         InnerTubeSession session,
         JsonElement root,
         InnerTubeClientContext client,
         PlayerSourceData? playerSource,
+        out bool challengeFailed,
         bool usedExperimentalFastStartup = false)
     {
+        challengeFailed = false;
         if (!root.TryGetProperty("streamingData", out var streamingData) ||
             streamingData.ValueKind != JsonValueKind.Object)
             return null;
@@ -305,6 +317,10 @@ internal static partial class StreamManifestExtractor
 
         foreach (var entry in rawFormats)
         {
+            if (entry.ResolvedUrl == null && client.UsesWebPlayerJs &&
+                (!string.IsNullOrEmpty(entry.RawN) || !string.IsNullOrEmpty(entry.RawSig)))
+                challengeFailed = true;
+
             if (string.IsNullOrWhiteSpace(entry.ResolvedUrl) ||
                 (usedExperimentalFastStartup && !IsHttpUrl(entry.ResolvedUrl)))
                 continue;
@@ -685,8 +701,11 @@ internal static partial class StreamManifestExtractor
             }
 
             var solvedN = entry.CachedSolvedN ?? solved.DecipheredN;
-            if (!string.IsNullOrEmpty(entry.RawN) && !string.IsNullOrEmpty(solvedN))
+            if (!string.IsNullOrEmpty(entry.RawN))
             {
+                if (string.IsNullOrEmpty(solvedN) || solvedN == entry.RawN)
+                    continue;
+
                 if (entry.CachedSolvedN == null && playerSource != null)
                     session.CacheNToken(playerSource.PlayerUrl, entry.RawN, solvedN);
 

@@ -90,8 +90,10 @@ public class CipherTests
         Assert.True(JsCipherEvaluator.IsAvailable);
     }
 
-    [Fact]
-    public void JsCipherEvaluatorDeciphersSignatureAndN()
+    [Theory]
+    [InlineData(null)]
+    [InlineData("/usr/lib/webkitgtk-6.0/jsc")]
+    public void JsCipherEvaluatorDeciphersSignatureAndN(string? engine)
     {
         if (!JsCipherEvaluator.IsAvailable) return;
         const string sampleJs = """
@@ -115,9 +117,32 @@ public class CipherTests
             })(_yt_player);
             """;
 
-        var (sig, n) = JsCipherEvaluator.Decipher(sampleJs, "my_sig", "my_n");
+        if (engine != null && !File.Exists(engine)) return;
+        var (sig, n) = engine == null
+            ? JsCipherEvaluator.Decipher(sampleJs, "my_sig", "my_n")
+            : Assert.Single(JsCipherEvaluator.DecipherBatchWithEngine(engine, sampleJs, [("my_sig", "my_n")]));
         Assert.Equal("deciphered_my_sig", sig);
         Assert.Equal("deciphered_my_n", n);
+    }
+
+    [Fact]
+    public void UnchangedPlayerParametersAreNotSolutions()
+    {
+        const string sampleJs = """
+            var build = function(a, b, c) {
+                a = new Params(a, !0);
+                a.set("alr", "yes");
+                return a;
+            };
+            function Params() {
+                this.set = function(k, v) { this[k] = v; };
+                this.get = function(k) { return this[k]; };
+            }
+            """;
+
+        var (sig, n) = JsCipherEvaluator.Decipher(sampleJs, "rawSig", "rawN");
+        Assert.Null(sig);
+        Assert.Null(n);
     }
 
     [Fact]
@@ -165,11 +190,8 @@ public class CipherTests
             (function(g) {
                 var window = this;
                 g.LF = function(u, b) {
-                    const parsed = new URL(u);
-                    this.params = {};
-                    for (const [k, v] of parsed.searchParams.entries()) {
-                        this.params[k] = v;
-                    }
+                    const n = /[?&]n=([^&]+)/.exec(u);
+                    this.params = n ? { n: decodeURIComponent(n[1]) } : {};
                     if (this.params["n"]) {
                         this.params["n"] = "solvedN_" + this.params["n"];
                     }
@@ -210,11 +232,8 @@ public class CipherTests
                     throw new Error("Wrong function matched: WS");
                 };
                 g.Ca = function(u, b) {
-                    const parsed = new URL(u);
-                    this.params = {};
-                    for (const [k, v] of parsed.searchParams.entries()) {
-                        this.params[k] = v;
-                    }
+                    const n = /[?&]n=([^&]+)/.exec(u);
+                    this.params = n ? { n: decodeURIComponent(n[1]) } : {};
                     if (this.params["n"]) {
                         this.params["n"] = "iasN_" + this.params["n"];
                     }
@@ -240,11 +259,8 @@ public class CipherTests
                     throw new Error("window is undefined");
                 }
                 function Ja(u, b) {
-                    const parsed = new URL(u);
-                    this.params = {};
-                    for (const [k, v] of parsed.searchParams.entries()) {
-                        this.params[k] = v;
-                    }
+                    const n = /[?&]n=([^&]+)/.exec(u);
+                    this.params = n ? { n: decodeURIComponent(n[1]) } : {};
                     if (this.params["n"]) {
                         this.params["n"] = "tvN_" + this.params["n"];
                     }
@@ -289,11 +305,8 @@ public class CipherTests
                     throw new Error("Context has not been set and window is undefined.");
                 }
                 g.Tb = function(u, b) {
-                    const parsed = new URL(u);
-                    this.params = {};
-                    for (const [k, v] of parsed.searchParams.entries()) {
-                        this.params[k] = v;
-                    }
+                    const n = /[?&]n=([^&]+)/.exec(u);
+                    this.params = n ? { n: decodeURIComponent(n[1]) } : {};
                     if (this.params["n"]) {
                         this.params["n"] = "solved_" + this.params["n"];
                     }

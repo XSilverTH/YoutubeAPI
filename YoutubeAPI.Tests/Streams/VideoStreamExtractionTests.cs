@@ -786,11 +786,8 @@ public class VideoStreamExtractionTests
             (function(g) {
                 var window = this;
                 function Ja(u, b) {
-                    const parsed = new URL(u);
-                    this.params = {};
-                    for (const [k, v] of parsed.searchParams.entries()) {
-                        this.params[k] = v;
-                    }
+                    const n = /[?&]n=([^&]+)/.exec(u);
+                    this.params = n ? { n: decodeURIComponent(n[1]) } : {};
                     if (this.params["n"]) {
                         this.params["n"] = "solved_" + this.params["n"];
                     }
@@ -866,6 +863,53 @@ public class VideoStreamExtractionTests
         var video = Assert.Single(manifest.VideoOnlyStreams);
         Assert.Contains("sig=deciphered_rawSig1", video.Url);
         Assert.Contains("n=solved_rawN1", video.Url);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task UnresolvedTvAndWebChallengesRequireAnAlternativeClient(bool alternativeAvailable)
+    {
+        var requests = new List<(string, string?)>();
+        using var http = new HttpClient(PlayerRequests((_, profile, playerParams) =>
+        {
+            requests.Add((profile, playerParams));
+            if (profile is "TVHTML5" or "WEB")
+                return VodResponse("videoplayback?itag=400&n=rawN");
+            return alternativeAvailable
+                ? VodResponse("usable")
+                : JsonResponse("""{"playabilityStatus":{"status":"UNPLAYABLE"}}""");
+        }));
+        using var client = new YouTubeClient(http, new YouTubeClientOptions { Authentication = StreamingAuthentication() });
+
+        if (alternativeAvailable)
+        {
+            var manifest = await client.Videos.GetStreamManifestAsync(TestVideoId);
+            Assert.Equal([("TVHTML5", "eAFgAQ"), ("TVHTML5", null), ("WEB", null), ("ANDROID_VR", null)], requests);
+            Assert.EndsWith("/usable", Assert.Single(manifest.MuxedStreams).Url, StringComparison.Ordinal);
+        }
+        else
+        {
+            var exception = await Assert.ThrowsAsync<ResourceUnavailableException>(
+                () => client.Videos.GetStreamManifestAsync(TestVideoId));
+            Assert.Contains("JavaScript", exception.Message, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    [Fact]
+    public async Task TvManifestKeepsDirectFormatsButDropsUnresolvedChallenges()
+    {
+        using var http = new HttpClient(PlayerRequests((_, _, _) => JsonResponse("""
+            {"streamingData":{"formats":[
+              {"itag":18,"url":"https://rr3.googlevideo.com/usable","mimeType":"video/mp4"},
+              {"itag":22,"url":"https://rr3.googlevideo.com/videoplayback?n=rawN","mimeType":"video/mp4"}
+            ]}}
+            """)));
+        using var client = new YouTubeClient(http, new YouTubeClientOptions { Authentication = StreamingAuthentication() });
+
+        var manifest = await client.Videos.GetStreamManifestAsync(TestVideoId);
+        Assert.Equal("TVHTML5", manifest.ClientProfile);
+        Assert.Equal(18, Assert.Single(manifest.MuxedStreams).Itag);
     }
 
     private static YouTubeCookieAuthentication StreamingAuthentication() => YouTubeCookieAuthentication.FromNetscape(

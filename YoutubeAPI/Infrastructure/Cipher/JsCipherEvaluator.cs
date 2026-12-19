@@ -9,7 +9,7 @@ namespace YoutubeAPI.Infrastructure.Cipher;
 /// <summary>
 ///     Evaluates YouTube JavaScript cipher transformations (both signature deciphering and
 ///     n-token throttling/access challenge resolution) by executing the official player's
-///     URL object methods in an available lightweight JS runtime (node, bun, deno, or qjs).
+///     URL object methods in an available JavaScript runtime.
 /// </summary>
 internal static partial class JsCipherEvaluator
 {
@@ -34,7 +34,9 @@ internal static partial class JsCipherEvaluator
 
     private static string? FindJsEngine()
     {
-        string[] candidates = ["node", "bun", "deno", "qjs"];
+        string[] candidates = OperatingSystem.IsLinux()
+            ? ["node", "bun", "deno", "qjs", "jsc", "/usr/lib/webkitgtk-6.0/jsc", "/usr/lib/webkitgtk-4.1/jsc"]
+            : ["node", "bun", "deno", "qjs"];
         foreach (var c in candidates)
         {
             try
@@ -42,7 +44,7 @@ internal static partial class JsCipherEvaluator
                 var psi = new ProcessStartInfo
                 {
                     FileName = c,
-                    Arguments = "--version",
+                    Arguments = Path.GetFileName(c) == "jsc" ? "-e 0" : "--version",
                     RedirectStandardOutput = true,
                     RedirectStandardError = true,
                     UseShellExecute = false,
@@ -73,6 +75,7 @@ internal static partial class JsCipherEvaluator
         new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     private static readonly byte[] ScriptPrefixUtf8 = """
+        if (typeof console === "undefined") globalThis.console = { log: print, error: print };
         globalThis.window = globalThis;
         globalThis._yt_player = globalThis._yt_player || {};
         var _yt_player = globalThis._yt_player;
@@ -143,7 +146,7 @@ internal static partial class JsCipherEvaluator
                         url[key]();
                         const sNow = url.get("s");
                         const nNow = url.get("n");
-                        if ((sToSolve && sNow && sNow !== sToSolve) || (nToSolve && nNow && nNow !== nToSolve)) {
+                        if ((!sToSolve || (sNow && sNow !== sToSolve)) && (!nToSolve || (nNow && nNow !== nToSolve))) {
                             break;
                         }
                     } catch {}
@@ -156,7 +159,7 @@ internal static partial class JsCipherEvaluator
                 if (sVal) {
                     try { decoded = decodeURIComponent(sVal); } catch { decoded = String(sVal); }
                 }
-                __sigCache.set(sToSolve, decoded || null);
+                __sigCache.set(sToSolve, decoded && decoded !== sToSolve ? decoded : null);
             }
             if (nToSolve) {
                 const nVal = url.get("n");
@@ -164,7 +167,7 @@ internal static partial class JsCipherEvaluator
                 if (nVal) {
                     try { decodedN = decodeURIComponent(nVal); } catch { decodedN = String(nVal); }
                 }
-                __nCache.set(nToSolve, decodedN || null);
+                __nCache.set(nToSolve, decodedN && decodedN !== nToSolve ? decodedN : null);
             }
 
             solvedSig = rawSig ? (__sigCache.get(rawSig) ?? null) : null;
