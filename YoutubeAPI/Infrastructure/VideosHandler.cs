@@ -56,7 +56,10 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
             }
 
             var channelId = playerData?.ChannelId ?? nextData?.ChannelId ?? new ChannelId("UC0000000000000000000000");
-            var channelTitle = playerData?.ChannelTitle ?? nextData?.ChannelTitle ?? "Unknown";
+            var hasCollaborators = nextData?.Channels is { Count: > 1 };
+            var channelTitle = hasCollaborators && !string.IsNullOrWhiteSpace(nextData?.ChannelTitle)
+                ? nextData.ChannelTitle
+                : playerData?.ChannelTitle ?? nextData?.ChannelTitle ?? "Unknown";
             var channelUrl = playerData?.ChannelUrl ??
                              (!string.IsNullOrWhiteSpace(channelId.Value)
                                  ? new Uri($"https://www.youtube.com/channel/{channelId}")
@@ -70,6 +73,12 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
                 nextData?.ChannelThumbnails ?? [],
                 nextData?.IsVerified ?? false,
                 nextData?.SubscriberCount);
+
+            IReadOnlyList<ChannelSummary> channels = nextData?.Channels is { Count: > 0 } collabChannels
+                ? collabChannels
+                : channelId.Value != "UC0000000000000000000000"
+                    ? [channelSummary]
+                    : [];
 
             var thumbs = new List<Thumbnail>();
             if (playerData?.Thumbnails != null && playerData.Thumbnails.Count > 0)
@@ -123,6 +132,7 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
                 uploadDate,
                 liveState)
             {
+                Channels = channels,
                 PlaybackProgress = nextData?.PlaybackProgress,
                 StructuredMetadata = structuredMetadata,
                 Chapters = nextData?.Chapters ?? [],
@@ -406,12 +416,20 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
                         data.ChannelThumbnails = vor.GetThumbnails("thumbnail");
                         data.IsVerified = vor.IsVerified();
 
+                        var collaborators = vor.ParseCollaboratorChannels();
+                        if (collaborators.Count > 0)
+                            data.Channels = collaborators;
+
                         if (vor.TryGetProperty("navigationEndpoint", out var nav) &&
                             nav.TryGetProperty("browseEndpoint", out var be) &&
                             be.TryGetProperty("browseId", out var bid) &&
                             ChannelId.TryParse(bid.GetString(), out var cid))
                         {
                             data.ChannelId = cid;
+                        }
+                        else if (collaborators.Count > 0)
+                        {
+                            data.ChannelId = collaborators[0].Id;
                         }
                         else if (vor.FindBrowseId() is { } foundId && ChannelId.TryParse(foundId, out var parsedCid))
                         {
@@ -709,6 +727,7 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
         public string? ChannelTitle { get; set; }
         public string? ChannelHandle { get; set; }
         public IReadOnlyList<Thumbnail>? ChannelThumbnails { get; set; }
+        public IReadOnlyList<ChannelSummary>? Channels { get; set; }
         public bool IsVerified { get; set; }
         public long? SubscriberCount { get; set; }
         public TimeSpan? Duration { get; set; }

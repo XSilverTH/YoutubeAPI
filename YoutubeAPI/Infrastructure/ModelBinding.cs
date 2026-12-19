@@ -35,10 +35,12 @@ internal static class ModelBinding
             case Video video:
                 video.Owner = new ModelState<YouTubeClient?>(owner);
                 Attach(owner, video.Channel);
+                foreach (var ch in video.Channels) Attach(owner, ch);
                 break;
             case VideoSummary summary:
                 summary.Owner = new ModelState<YouTubeClient?>(owner);
                 Attach(owner, summary.Channel);
+                foreach (var ch in summary.Channels) Attach(owner, ch);
                 break;
             case Channel channel:
                 channel.Owner = new ModelState<YouTubeClient?>(owner);

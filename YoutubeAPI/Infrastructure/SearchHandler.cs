@@ -209,6 +209,10 @@ internal sealed class SearchHandler(InnerTubeSession session) : IYouTubeSearchHa
                 parsedChId = new ChannelId("UC0000000000000000000000");
         }
         var channelId = parsedChId;
+        var collaborators = vr.ParseCollaboratorChannels();
+        if (channelId.Value == "UC0000000000000000000000" && collaborators.Count > 0)
+            channelId = collaborators[0].Id;
+
         var channelThumbs = vr.GetThumbnails("channelThumbnailSupportedRenderers");
         var isVerified = vr.IsVerified();
         var channelSummary = new ChannelSummary(
@@ -219,6 +223,12 @@ internal sealed class SearchHandler(InnerTubeSession session) : IYouTubeSearchHa
             channelThumbs,
             isVerified,
             null);
+
+        IReadOnlyList<ChannelSummary> channels = collaborators.Count > 0
+            ? collaborators
+            : channelId.Value != "UC0000000000000000000000"
+                ? [channelSummary]
+                : [];
 
         var publishedText = vr.GetText("publishedTimeText");
         var publishedAt = InnerTubeElement.ParseRelativeDate(publishedText);
@@ -240,6 +250,7 @@ internal sealed class SearchHandler(InnerTubeSession session) : IYouTubeSearchHa
             isShort,
             stats)
         {
+            Channels = channels,
             PlaybackProgress = InnerTubeElement.ParsePlaybackProgress(vr)
         };
 
@@ -357,15 +368,33 @@ internal sealed class SearchHandler(InnerTubeSession session) : IYouTubeSearchHa
             VideoId.TryParse(contentId, out var videoId))
         {
             var channel = ParseLockupChannel(metadata);
-            if (channel.Id.Value == "UC0000000000000000000000" && lockup.FindBrowseId() is { } fallbackId &&
-                ChannelId.TryParse(fallbackId, out var fbChannelId))
+            var collaborators = lockup.ParseCollaboratorChannels();
+            if (channel.Id.Value == "UC0000000000000000000000")
             {
-                channel = channel with
+                if (collaborators.Count > 0)
                 {
-                    Id = fbChannelId,
-                    Url = new Uri($"https://www.youtube.com/channel/{fbChannelId}")
-                };
+                    channel = channel with
+                    {
+                        Id = collaborators[0].Id,
+                        Url = collaborators[0].Url
+                    };
+                }
+                else if (lockup.FindBrowseId() is { } fallbackId &&
+                         ChannelId.TryParse(fallbackId, out var fbChannelId))
+                {
+                    channel = channel with
+                    {
+                        Id = fbChannelId,
+                        Url = new Uri($"https://www.youtube.com/channel/{fbChannelId}")
+                    };
+                }
             }
+
+            IReadOnlyList<ChannelSummary> channels = collaborators.Count > 0
+                ? collaborators
+                : channel.Id.Value != "UC0000000000000000000000"
+                    ? [channel]
+                    : [];
 
             var summary = new VideoSummary(
                 videoId,
@@ -379,6 +408,7 @@ internal sealed class SearchHandler(InnerTubeSession session) : IYouTubeSearchHa
                 isShort,
                 new VideoStatistics(null, null, null))
             {
+                Channels = channels,
                 PlaybackProgress = InnerTubeElement.ParsePlaybackProgress(lockup)
             };
             return new VideoSearchResult(summary)

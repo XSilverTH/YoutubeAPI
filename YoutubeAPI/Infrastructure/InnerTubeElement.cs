@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using YoutubeAPI.Models.Channels;
 using YoutubeAPI.Models.Common;
 using YoutubeAPI.Models.Videos;
 using YoutubeAPI.Models.ValueTypes;
@@ -245,6 +246,186 @@ internal static partial class InnerTubeElement
             return FindBrowseIdCore(element, 0);
         }
 
+        public IReadOnlyList<ChannelSummary> ParseCollaboratorChannels()
+        {
+            var results = new List<ChannelSummary>();
+            var seenIds = new HashSet<string>(StringComparer.Ordinal);
+            CollectCollaboratorChannels(element, results, seenIds, 0);
+            return results;
+        }
+
+        private static void CollectCollaboratorChannels(
+            JsonElement node,
+            List<ChannelSummary> results,
+            HashSet<string> seenIds,
+            int depth)
+        {
+            if (depth > 18)
+                return;
+
+            if (node.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in node.EnumerateArray())
+                    CollectCollaboratorChannels(item, results, seenIds, depth + 1);
+                return;
+            }
+
+            if (node.ValueKind != JsonValueKind.Object)
+                return;
+
+            if (node.TryGetProperty("showDialogCommand", out var showDialog))
+            {
+                var listItems = showDialog
+                    .GetPropertyOrDefault("panelLoadingStrategy")
+                    .GetPropertyOrDefault("inlineContent")
+                    .GetPropertyOrDefault("dialogViewModel")
+                    .GetPropertyOrDefault("customContent")
+                    .GetPropertyOrDefault("listViewModel")
+                    .GetPropertyOrDefault("listItems");
+
+                if (listItems.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var listItem in listItems.EnumerateArray())
+                    {
+                        if (!listItem.TryGetProperty("listItemViewModel", out var livm) ||
+                            livm.ValueKind != JsonValueKind.Object)
+                            continue;
+
+                        var channel = ParseCollaboratorListItem(livm);
+                        if (channel is not null && seenIds.Add(channel.Id.Value))
+                            results.Add(channel);
+                    }
+                }
+
+                return;
+            }
+
+            foreach (var propName in CollaboratorTraversalProperties)
+            {
+                if (node.TryGetProperty(propName, out var child))
+                    CollectCollaboratorChannels(child, results, seenIds, depth + 1);
+            }
+        }
+
+        private static ChannelSummary? ParseCollaboratorListItem(JsonElement livm)
+        {
+            var browseIdStr = livm.FindBrowseId();
+            if (string.IsNullOrWhiteSpace(browseIdStr) || !ChannelId.TryParse(browseIdStr, out var channelId))
+                return null;
+
+            var title = livm.GetText("title");
+            if (string.IsNullOrWhiteSpace(title))
+                title = "Unknown";
+
+            var subtitle = livm.GetText("subtitle");
+            string? handle = ExtractCanonicalHandle(livm);
+            if (string.IsNullOrWhiteSpace(handle) && !string.IsNullOrWhiteSpace(subtitle))
+            {
+                foreach (var part in subtitle.Split(['·', '•'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+                {
+                    if (part.StartsWith('@'))
+                    {
+                        handle = part;
+                        break;
+                    }
+                }
+            }
+
+            long? subscriberCount = null;
+            if (!string.IsNullOrWhiteSpace(subtitle))
+            {
+                foreach (var part in subtitle.Split(['·', '•'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+                {
+                    if (part.Contains("subscriber", StringComparison.OrdinalIgnoreCase))
+                    {
+                        subscriberCount = ParseCount(part);
+                        break;
+                    }
+                }
+            }
+
+            var thumbnails = livm.TryGetProperty("leadingAccessory", out var leading)
+                ? leading.GetThumbnails()
+                : livm.GetThumbnails();
+
+            var isVerified = livm.IsVerified() || HasVerifiedAttachment(livm.GetPropertyOrDefault("title"));
+
+            return new ChannelSummary(
+                channelId,
+                title,
+                handle,
+                new Uri($"https://www.youtube.com/channel/{channelId}"),
+                thumbnails,
+                isVerified,
+                subscriberCount);
+        }
+
+        private static string? ExtractCanonicalHandle(JsonElement node, int depth = 0)
+        {
+            if (depth > 10)
+                return null;
+
+            if (node.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in node.EnumerateArray())
+                {
+                    var found = ExtractCanonicalHandle(item, depth + 1);
+                    if (!string.IsNullOrWhiteSpace(found))
+                        return found;
+                }
+
+                return null;
+            }
+
+            if (node.ValueKind != JsonValueKind.Object)
+                return null;
+
+            if (node.TryGetProperty("browseEndpoint", out var be) &&
+                be.TryGetProperty("canonicalBaseUrl", out var cbu) &&
+                cbu.ValueKind == JsonValueKind.String)
+            {
+                var raw = cbu.GetString()?.Trim();
+                if (!string.IsNullOrEmpty(raw))
+                {
+                    if (raw.StartsWith("/@", StringComparison.Ordinal))
+                        return raw[1..];
+                    if (raw.StartsWith('@'))
+                        return raw;
+                }
+            }
+
+            foreach (var prop in new[] { "rendererContext", "commandContext", "onTap", "innertubeCommand", "navigationEndpoint", "endpoint" })
+            {
+                if (node.TryGetProperty(prop, out var child))
+                {
+                    var found = ExtractCanonicalHandle(child, depth + 1);
+                    if (!string.IsNullOrWhiteSpace(found))
+                        return found;
+                }
+            }
+
+            return null;
+        }
+
+        private static bool HasVerifiedAttachment(JsonElement titleNode)
+        {
+            if (titleNode.ValueKind != JsonValueKind.Object ||
+                !titleNode.TryGetProperty("attachmentRuns", out var runs) ||
+                runs.ValueKind != JsonValueKind.Array)
+                return false;
+
+            foreach (var run in runs.EnumerateArray())
+            {
+                var raw = run.GetRawText();
+                if (raw.Contains("CHECK_CIRCLE", StringComparison.OrdinalIgnoreCase) ||
+                    raw.Contains("OFFICIAL_ARTIST", StringComparison.OrdinalIgnoreCase) ||
+                    raw.Contains("VERIFIED", StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+
+            return false;
+        }
+
         private static string? FindBrowseIdCore(JsonElement node, int depth)
         {
             if (depth > 16)
@@ -325,6 +506,10 @@ internal static partial class InnerTubeElement
         "channelThumbnailSupportedRenderers",
         "channelThumbnailWithLinkRenderer",
         "avatar",
+        "avatarStack",
+        "avatarStackViewModel",
+        "leadingAccessory",
+        "attributedTitle",
         "decoratedAvatarViewModel",
         "avatarViewModel",
         "image",
@@ -351,6 +536,34 @@ internal static partial class InnerTubeElement
         "c4TabbedHeaderRenderer",
         "carouselHeaderRenderer",
         "channelMetadataRenderer"
+    ];
+
+    private static readonly string[] CollaboratorTraversalProperties =
+    [
+        "navigationEndpoint",
+        "endpoint",
+        "onTap",
+        "innertubeCommand",
+        "commandContext",
+        "rendererContext",
+        "ownerText",
+        "longBylineText",
+        "shortBylineText",
+        "runs",
+        "title",
+        "attributedTitle",
+        "commandRuns",
+        "avatar",
+        "avatarStack",
+        "avatarStackViewModel",
+        "decoratedAvatarViewModel",
+        "image",
+        "metadata",
+        "lockupMetadataViewModel",
+        "contentMetadataViewModel",
+        "metadataRows",
+        "metadataParts",
+        "text"
     ];
 
     public static TimeSpan? ParseDuration(string? durationText)

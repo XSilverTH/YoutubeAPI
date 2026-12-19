@@ -23,6 +23,9 @@ public sealed record VideoSummary(
     [JsonIgnore]
     internal ModelState<YouTubeClient?> Owner { get; set; }
 
+    /// <summary>Gets all channels credited on this video (multiple entries for collaborative/multichannel uploads).</summary>
+    public IReadOnlyList<ChannelSummary> Channels { get; init; } = [];
+
     public VideoPlaybackProgress? PlaybackProgress { get; init; }
 
     public Task<Video> GetDetailsAsync(CancellationToken cancellationToken = default) =>

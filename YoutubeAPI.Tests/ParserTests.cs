@@ -546,6 +546,102 @@ public class ParserTests
     }
 
     [Fact]
+    public void ParseVideoSummaryExtractsAllCollaboratorChannelsWithMetadata()
+    {
+        using var doc = JsonDocument.Parse("""
+            {
+              "videoId": "A4KxN7AdXF8",
+              "title": {"runs": [{"text": "Collab Video"}]},
+              "longBylineText": {
+                "runs": [{
+                  "text": "Hart and Plan3",
+                  "navigationEndpoint": {
+                    "showDialogCommand": {
+                      "panelLoadingStrategy": {
+                        "inlineContent": {
+                          "dialogViewModel": {
+                            "customContent": {
+                              "listViewModel": {
+                                "listItems": [
+                                  {
+                                    "listItemViewModel": {
+                                      "title": {"content": "Hart"},
+                                      "subtitle": {"content": "@HartYT_ · 482K subscribers"},
+                                      "leadingAccessory": {
+                                        "avatarViewModel": {
+                                          "image": {
+                                            "sources": [{"url": "https://yt3.ggpht.com/hart=s88", "width": 88, "height": 88}]
+                                          }
+                                        }
+                                      },
+                                      "rendererContext": {
+                                        "commandContext": {
+                                          "onTap": {
+                                            "innertubeCommand": {
+                                              "browseEndpoint": {
+                                                "browseId": "UCHmgfTBO-XJ6bFKpAOBpXPQ",
+                                                "canonicalBaseUrl": "/@HartYT_"
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  },
+                                  {
+                                    "listItemViewModel": {
+                                      "title": {"content": "Plan3"},
+                                      "subtitle": {"content": "195K subscribers"},
+                                      "leadingAccessory": {
+                                        "avatarViewModel": {
+                                          "image": {
+                                            "sources": [{"url": "https://yt3.ggpht.com/plan3=s88", "width": 88, "height": 88}]
+                                          }
+                                        }
+                                      },
+                                      "rendererContext": {
+                                        "commandContext": {
+                                          "onTap": {
+                                            "innertubeCommand": {
+                                              "browseEndpoint": {
+                                                "browseId": "UC1234567890123456789012",
+                                                "canonicalBaseUrl": "/@Plan3Makes"
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                ]
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }]
+              }
+            }
+            """);
+
+        var summary = SearchHandler.ParseVideoSummary(doc.RootElement);
+
+        Assert.NotNull(summary);
+        Assert.Equal(2, summary.Channels.Count);
+        Assert.Equal("Hart", summary.Channels[0].Title);
+        Assert.Equal("UCHmgfTBO-XJ6bFKpAOBpXPQ", summary.Channels[0].Id.Value);
+        Assert.Equal("@HartYT_", summary.Channels[0].Handle);
+        Assert.Equal(482_000, summary.Channels[0].SubscriberCount);
+        Assert.Single(summary.Channels[0].Thumbnails);
+        Assert.Equal("Plan3", summary.Channels[1].Title);
+        Assert.Equal("UC1234567890123456789012", summary.Channels[1].Id.Value);
+        Assert.Equal("@Plan3Makes", summary.Channels[1].Handle);
+        Assert.Equal(195_000, summary.Channels[1].SubscriberCount);
+    }
+
+    [Fact]
     public void GetTextExtractsAttributedTitleWhenTitleIsAbsent()
     {
         using var doc = JsonDocument.Parse("""

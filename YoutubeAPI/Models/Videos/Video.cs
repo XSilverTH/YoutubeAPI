@@ -13,6 +13,7 @@ public interface IVideo
     VideoId Id { get; }
     string Title { get; }
     YoutubeAPI.Models.Channels.ChannelSummary Channel { get; }
+    IReadOnlyList<YoutubeAPI.Models.Channels.ChannelSummary> Channels { get; }
     TimeSpan? Duration { get; }
     Uri Url { get; }
     IReadOnlyList<YoutubeAPI.Models.Common.Thumbnail> Thumbnails { get; }
@@ -42,6 +43,9 @@ public sealed record Video(
 {
     [JsonIgnore]
     internal ModelState<YouTubeClient?> Owner { get; set; }
+
+    /// <summary>Gets all channels credited on this video (multiple entries for collaborative/multichannel uploads).</summary>
+    public IReadOnlyList<YoutubeAPI.Models.Channels.ChannelSummary> Channels { get; init; } = [];
 
     /// <summary>Gets the authenticated viewer's playback state, or <c>null</c>.</summary>
     public VideoPlaybackProgress? PlaybackProgress { get; init; }
