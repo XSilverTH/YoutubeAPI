@@ -1,3 +1,8 @@
+## Interactive video metadata
+
+- `Video.Interactivity` exposes YouTube information cards, their teasers, and timed end screen elements with typed destinations. Video metadata retrieval does not make additional requests.
+- `ytapi video interactive` displays the metadata as text or JSON. `--save` uses the library's archive API to write a versioned JSON manifest and optional images without fetching linked resources.
+
 # Migration guide: library API redesign
 
 This is an application migration runbook for the resource-centric library API. It documents source-breaking changes and replacement paths; it is not a release announcement. The CLI was adapted only as required and is not redesigned here. No publication or live-service behavior is implied.

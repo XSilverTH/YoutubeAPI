@@ -136,6 +136,7 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
                 PlaybackProgress = nextData?.PlaybackProgress,
                 StructuredMetadata = structuredMetadata,
                 Chapters = nextData?.Chapters ?? [],
+                Interactivity = VideoInteractivityParser.Merge(playerData?.Interactivity, nextData?.Interactivity),
                 Tracking = new(playerData?.PlaybackTracking)
             };
 
@@ -370,19 +371,20 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
 
     private static NextVideoData ParseNextResponse(JsonElement root)
     {
-        var progressFromOverlays = InnerTubeElement.ParsePlaybackProgress(
-            root.GetPropertyOrDefault("playerOverlays"));
+        var overlays = root.GetPropertyOrDefault("playerOverlays");
+        var progressFromOverlays = InnerTubeElement.ParsePlaybackProgress(overlays);
         var progressFromEndpoint = InnerTubeElement.ParsePlaybackProgress(
             root.GetPropertyOrDefault("currentVideoEndpoint"));
         var currentEndpoint = root.GetPropertyOrDefault("currentVideoEndpoint");
         var isShort = IsShortEndpoint(currentEndpoint) ||
                       root.TryGetProperty("reelWatchEndpoint", out _) ||
-                      root.GetPropertyOrDefault("playerOverlays").TryGetProperty("reelPlayerOverlayRenderer", out _) ||
-                      root.GetPropertyOrDefault("playerOverlays").TryGetProperty("reelPlayerHeaderRenderer", out _);
+                      overlays.GetPropertyOrDefault("reelPlayerOverlayRenderer").ValueKind == JsonValueKind.Object ||
+                      overlays.GetPropertyOrDefault("reelPlayerHeaderRenderer").ValueKind == JsonValueKind.Object;
         var data = new NextVideoData
         {
             PlaybackProgress = MergePlaybackProgress(progressFromOverlays, progressFromEndpoint),
-            IsShort = isShort
+            IsShort = isShort,
+            Interactivity = VideoInteractivityParser.Parse(root, watchNext: true)
         };
 
         if (root.TryGetProperty("contents", out var contents) &&
@@ -747,6 +749,7 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
         public List<VideoAttributeItem> Games { get; } = [];
         public List<VideoAttributeItem> Music { get; } = [];
         public List<VideoChapter> Chapters { get; } = [];
+        public VideoInteractivity? Interactivity { get; init; }
     }
 
     private static void ParseSuperTitleHashtags(JsonElement primary, List<string> hashtags)
@@ -1199,7 +1202,7 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
 
     private static PlayerVideoData ParsePlayerResponse(JsonElement root)
     {
-        var data = new PlayerVideoData();
+        var data = new PlayerVideoData { Interactivity = VideoInteractivityParser.Parse(root) };
 
         if (root.TryGetProperty("playabilityStatus", out var playability))
         {
@@ -1430,6 +1433,7 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
         public string? PlayabilityStatus { get; set; }
         public string? PlayabilityReason { get; set; }
         public PlaybackTrackingInfo? PlaybackTracking { get; set; }
+        public VideoInteractivity? Interactivity { get; init; }
         public string? Category { get; set; }
         public bool? IsFamilySafe { get; set; }
         public bool? IsUnlisted { get; set; }

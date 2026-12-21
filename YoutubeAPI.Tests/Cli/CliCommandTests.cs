@@ -162,6 +162,17 @@ public sealed class CliCommandTests
         Assert.Contains("Cookie file not found", confirmed.Stderr, StringComparison.OrdinalIgnoreCase);
     }
 
+    [Fact]
+    public async Task VideoInteractiveHelpDocumentsSaveOptions()
+    {
+        using var cli = new IsolatedCli();
+        var result = await cli.Run("video", "interactive", "--help");
+        Assert.Equal(0, result.ExitCode);
+        Assert.Contains("interactive", result.Stdout, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("--save", result.Stdout);
+        Assert.Contains("--no-images", result.Stdout);
+    }
+
     private sealed class IsolatedCli : IDisposable
     {
         private readonly string _root = Path.Combine(Path.GetTempPath(), "ytapi-cli-tests-" + Guid.NewGuid().ToString("N"));

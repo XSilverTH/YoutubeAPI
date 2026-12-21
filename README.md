@@ -56,6 +56,15 @@ Paginated commands accept `--pages` (one page by default), `--all`, `--limit`, a
 
 Destructive operations such as `account history clear`, `playlist delete`, and `video comments delete` require `--yes` when confirmation is unavailable or disabled (including redirected/non-interactive use).
 
+### Inspect interactive video metadata
+
+```sh
+ytapi video interactive be4JB2Xe0Vc --text
+ytapi video interactive be4JB2Xe0Vc --json --save ./pbs-interactive
+```
+
+`--save` writes `interactivity.json` and the supplied images without downloading any video or following any card link. Add `--no-images` to save only metadata. `video info --json` also includes the interactive metadata.
+
 ### Download media
 
 `ytapi download` downloads one or more videos. It accepts video IDs and supported YouTube URLs, as well as playlist targets. Downloads are ordinary file transfers of supported stream URLs—not live HLS/DASH recording or a full yt-dlp replacement.
@@ -184,6 +193,55 @@ await foreach (var item in yt.Playlists.GetItemsAsync(playlistId, cancellationTo
 ```
 
 `Playlists.CreateAsync` can take `initialVideos` as `IEnumerable<VideoId>`; playlist creation and mutations require authenticated permissions.
+
+## Video cards and end screens
+
+`Videos.GetAsync` includes information cards and end screens in `video.Interactivity` when YouTube returns them. It uses the same player and watch metadata requests as before. A missing collection means no metadata was returned for that feature, not necessarily that the video has none. Some cards are listed without timing or a teaser, and an end screen video ID alone does not tell you whether the creator chose it or YouTube did.
+
+```csharp
+using YoutubeAPI;
+using YoutubeAPI.Models.Videos;
+
+using var yt = new YouTubeClient();
+var video = await yt.Videos.GetAsync("be4JB2Xe0Vc");
+
+if (video.Interactivity.Cards is { } cards)
+{
+    foreach (var card in cards.Items)
+    {
+        var target = card.Destination switch
+        {
+            VideoDestination linked => $"Video: {linked.Id}",
+            PlaylistDestination linked => $"Playlist: {linked.Id}",
+            ChannelDestination linked => $"Channel: {linked.Id}",
+            ExternalLinkDestination link => link.TargetUrl.AbsoluteUri,
+            _ => "No supported link"
+        };
+        Console.WriteLine($"{card.Title ?? card.Teaser?.Text}: {target}");
+    }
+}
+```
+
+Call `GetVideoAsync`, `GetPlaylistAsync`, or `GetChannelAsync` on the matching destination only when the user chooses to open it. The destination uses the same client as the source video. If you read the metadata back from JSON, use the typed ID with your current client instead: for example, `await yt.Videos.GetAsync(linked.Id)`.
+
+For a custom player, `cards.GetScheduledTeasers(position)` checks the teaser schedule separately from `cards.GetActiveCards(position)`, which checks known active cue windows. `endScreen.GetActiveElements(position)` uses each element's own interval. Positions are relative to the start of playback, and intervals include the start but exclude the end. YouTube can omit bounds or override visibility, so these queries don't predict exactly what its player will display.
+
+Use the displayed video content box, excluding letterboxing, to position end screen elements: `Left` and `Width` are fractions of video width, `Top` and supplied `Height` are fractions of video height, and `AspectRatio` is the element's width divided by its height. `element.Layout.GetPixelBounds(videoWidth, videoHeight)` converts a complete layout to video-relative pixels.
+
+To archive a loaded video, use the downloads client. The manifest preserves source image URLs and maps downloaded images to relative paths. It does not overwrite an existing archive.
+
+```csharp
+using System.Text.Json;
+using YoutubeAPI.Downloads;
+
+// Continue with the loaded video and client from above.
+await yt.Downloads.ArchiveInteractivityAsync(video, "./pbs-interactive");
+
+var json = JsonSerializer.Serialize(video.Interactivity,
+    VideoInteractivityJsonContext.Default.VideoInteractivity);
+```
+
+Pass `includeImages: false` to archive just the metadata. To download one referenced image, pass its `Thumbnail.Url` and the desired file path to `yt.Downloads.DownloadThumbnailAsync`.
 
 ## Stream manifests and transcripts
 

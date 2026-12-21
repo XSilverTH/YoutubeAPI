@@ -238,16 +238,10 @@ internal sealed class DownloadPipeline
 
     private async Task<string?> DownloadThumbnailAsync(Video video, string output, CancellationToken token)
     {
-        var thumbnail = video.Thumbnails.OrderByDescending(item => item.Width * (long)item.Height).FirstOrDefault();
+        var thumbnail = video.Thumbnails.MaxBy(item => item.Width * (long)item.Height);
         if (thumbnail is null) return null;
-        using var response = await _http.GetAsync(thumbnail.Url, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
-        response.EnsureSuccessStatusCode();
-        var extension = DownloadFiles.ThumbnailExtension(response.Content.Headers.ContentType?.MediaType, thumbnail.Url);
-        var path = Path.Combine(output, "thumbnail." + extension);
-        await using var source = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
-        await using var destination = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None, 81920, FileOptions.Asynchronous);
-        await source.CopyToAsync(destination, token).ConfigureAwait(false);
-        return path;
+        return await DownloadFiles.DownloadImageAsync(_http, thumbnail.Url,
+            extension => Path.Combine(output, "thumbnail." + extension), token).ConfigureAwait(false);
     }
 
     private static async Task PrepareResumeAsync(string metadataPath, VideoId id, (IStreamInfo stream, string path)[] files, CancellationToken token)

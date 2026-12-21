@@ -138,11 +138,11 @@ internal static partial class InnerTubeElement
                     if (Uri.TryCreate(url, UriKind.Absolute, out var uri))
                     {
                         var width = node.TryGetProperty("width", out var widthElement) &&
-                                    widthElement.TryGetInt32(out var widthValue)
+                                    widthElement.ValueKind == JsonValueKind.Number && widthElement.TryGetInt32(out var widthValue)
                             ? widthValue
                             : 0;
                         var height = node.TryGetProperty("height", out var heightElement) &&
-                                     heightElement.TryGetInt32(out var heightValue)
+                                     heightElement.ValueKind == JsonValueKind.Number && heightElement.TryGetInt32(out var heightValue)
                             ? heightValue
                             : 0;
                         thumbnails.Add(new Thumbnail(uri, width, height));
