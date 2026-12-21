@@ -148,6 +148,8 @@ Common ID-taking methods add string ID/URL overloads alongside typed IDs. This i
 
 Paged clients provide explicit `Get...PageAsync` continuation APIs and async-enumerable convenience APIs for multi-page results. Typed continuations expose `Export()` / `Import()` for transfer across client lifetimes; validity is not indefinite. Ordinary search, feeds, channel tabs, owned playlist and playlist-item listing, comments, and video stream/transcript/progress capabilities remain represented in the new routes.
 
+YouTube's Most replayed timeline is available on `Video.ReplayHeatmap` without an extra metadata request. Use `Videos.GetReplayHeatmapAsync` to fetch it on its own. The model preserves source segments and highlights separately from the derived highest-intensity segment. `ytapi video heatmap` supports text, JSON, and timestamp inspection; `ytapi download --write-metadata` archives the timeline in the video metadata sidecar when available.
+
 ## 8. Migration verification checklist
 
 - [ ] Replace all top-level `Ratings`, `Suggestions`, `Comments`, and `Feeds` references with resource routes; compile against the client interfaces.

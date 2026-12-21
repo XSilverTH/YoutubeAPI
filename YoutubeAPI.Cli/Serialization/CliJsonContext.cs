@@ -94,6 +94,7 @@ namespace YoutubeAPI.Cli.Serialization;
 [JsonSerializable(typeof(ClosedCaptionTrack))]
 [JsonSerializable(typeof(VideoPlaybackProgress))]
 [JsonSerializable(typeof(VideoProgressResult))]
+[JsonSerializable(typeof(VideoReplayHeatmapResult))]
 [JsonSerializable(typeof(CliConfig))]
 [JsonSerializable(typeof(CommentActionResult))]
 [JsonSerializable(typeof(TranslateResult))]

@@ -1,4 +1,5 @@
 using System.CommandLine;
+using System.Globalization;
 using System.Text.Json.Serialization.Metadata;
 using YoutubeAPI.Cli.Formatting;
 using YoutubeAPI.Cli.Models;
@@ -22,6 +23,7 @@ internal static class VideoCommands
             CliJsonContext.Default.Video, TableFormatter.RenderVideo));
         video.Subcommands.Add(BuildStreams(defs));
         video.Subcommands.Add(BuildProgress(defs));
+        video.Subcommands.Add(BuildReplayHeatmap(defs));
         video.Subcommands.Add(BuildTranscripts(defs));
         video.Subcommands.Add(BuildTranscript(defs));
         video.Subcommands.Add(BuildRating(defs));
@@ -124,6 +126,57 @@ internal static class VideoCommands
             return 0;
         });
         return command;
+    }
+
+    private static Command BuildReplayHeatmap(OptionDefinitions defs)
+    {
+        var command = new Command("heatmap", "Show YouTube's Most replayed timeline for a video.");
+        var videoArg = new Argument<string>("video") { Description = "Video ID or URL." };
+        var atOption = new Option<string?>("--at") { Description = "Inspect a timestamp (seconds, mm:ss, or hh:mm:ss).", Arity = ArgumentArity.ExactlyOne };
+        command.Arguments.Add(videoArg);
+        command.Options.Add(atOption);
+        SetNetworkAction(command, defs, async (parse, options, ct) =>
+        {
+            var id = VideoId.Parse(parse.GetValue(videoArg)!);
+            var atText = parse.GetValue(atOption);
+            TimeSpan? at = atText is null ? null : ParseHeatmapTimestamp(atText);
+            using var client = CreateClient(options);
+            var heatmap = await client.Videos.GetReplayHeatmapAsync(id, ct);
+            var result = new VideoReplayHeatmapResult(id, heatmap, at,
+                at is { } timestamp ? heatmap?.GetSegmentAt(timestamp) : null);
+            OutputFormatter.ExecuteSingle(options, result, CliJsonContext.Default.VideoReplayHeatmapResult,
+                ReplayHeatmapFormatter.Render);
+            return 0;
+        });
+        return command;
+    }
+
+    internal static TimeSpan ParseHeatmapTimestamp(string value)
+    {
+        var parts = value.Split(':');
+        const string invalid = "Timestamp must be non-negative seconds, mm:ss, or hh:mm:ss.";
+        if (parts.Length > 3 ||
+            !decimal.TryParse(parts[^1], NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var seconds))
+            throw new FormatException(invalid);
+
+        if (parts.Length > 1)
+        {
+            if (seconds >= 60 ||
+                !long.TryParse(parts[^2], NumberStyles.None, CultureInfo.InvariantCulture, out var minutes))
+                throw new FormatException(invalid);
+            if (parts.Length == 3)
+            {
+                if (minutes >= 60 ||
+                    !long.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out var hours))
+                    throw new FormatException(invalid);
+                seconds += hours * 3600m;
+            }
+            seconds += minutes * 60m;
+        }
+
+        if (seconds > (decimal)TimeSpan.MaxValue.Ticks / TimeSpan.TicksPerSecond)
+            throw new FormatException("Timestamp is too large.");
+        return TimeSpan.FromTicks((long)(seconds * TimeSpan.TicksPerSecond));
     }
 
     private static Command BuildTranscripts(OptionDefinitions defs) => BuildList("transcripts",
