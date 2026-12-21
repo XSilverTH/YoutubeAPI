@@ -41,6 +41,8 @@ public sealed record Video(
     DateOnly? UploadDate,
     LiveBroadcastState LiveState) : IVideo
 {
+    /// <summary>The Hype rank displayed for this video, when present in the watch response.</summary>
+    public YoutubeAPI.Models.Hype.HypeBadge? HypeBadge { get; init; }
     [JsonIgnore]
     internal ModelState<YouTubeClient?> Owner { get; set; }
 

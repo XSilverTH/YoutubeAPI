@@ -176,6 +176,7 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
                 Chapters = nextData?.Chapters ?? [],
                 Interactivity = VideoInteractivityParser.Merge(playerData?.Interactivity, nextData?.Interactivity),
                 ReplayHeatmap = nextData?.ReplayHeatmap,
+                HypeBadge = nextData?.HypeBadge,
                 HasReplayHeatmapResult = new(nextData is not null),
                 Tracking = new(playerData?.PlaybackTracking)
             };
@@ -427,6 +428,21 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
         }
     }
 
+    internal static YoutubeAPI.Models.Hype.HypeBadge? ParseHypeBadge(JsonElement primary)
+    {
+        var link = primary.GetPropertyOrDefault("superTitleLink");
+        var runs = link.GetPropertyOrDefault("runs");
+        if (runs.ValueKind != JsonValueKind.Array) return null;
+        foreach (var run in runs.EnumerateArray())
+            if (IsHypeLink(run) && HypeBadgeParser.ParseLabel(run.GetText("text")) is { } badge)
+                return badge;
+        return null;
+    }
+
+    private static bool IsHypeLink(JsonElement run) =>
+        run.GetPropertyOrDefault("navigationEndpoint").GetPropertyOrDefault("commandMetadata")
+            .GetPropertyOrDefault("webCommandMetadata").GetText("url") == "/feed/hype";
+
     private static NextVideoData ParseNextResponse(JsonElement root)
     {
         var overlays = root.GetPropertyOrDefault("playerOverlays");
@@ -456,6 +472,7 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
                 if (item.TryGetProperty("videoPrimaryInfoRenderer", out var primary))
                 {
                     data.Title = primary.GetText("title");
+                    data.HypeBadge = ParseHypeBadge(primary);
                     var viewText = primary.GetText("viewCount");
                     data.ViewCount = InnerTubeElement.ParseCount(viewText);
                     var relDate = primary.GetText("dateText");
@@ -809,6 +826,7 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
         public List<VideoChapter> Chapters { get; } = [];
         public VideoInteractivity? Interactivity { get; init; }
         public VideoReplayHeatmap? ReplayHeatmap { get; set; }
+        public YoutubeAPI.Models.Hype.HypeBadge? HypeBadge { get; set; }
     }
 
     private static void ParseSuperTitleHashtags(JsonElement primary, List<string> hashtags)
@@ -820,8 +838,10 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
 
         foreach (var run in runs.EnumerateArray())
         {
-            var text = run.TryGetProperty("text", out var t) ? t.GetString()?.Trim() : null;
-            if (string.IsNullOrWhiteSpace(text) || !text.StartsWith('#'))
+            var text = run.GetPropertyOrDefault("text") is { ValueKind: JsonValueKind.String } value
+                ? value.GetString()?.Trim()
+                : null;
+            if (string.IsNullOrWhiteSpace(text) || !text.StartsWith('#') || IsHypeLink(run))
                 continue;
             var tag = text.TrimStart('#').Trim();
             if (!string.IsNullOrWhiteSpace(tag) &&

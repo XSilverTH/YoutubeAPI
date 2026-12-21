@@ -1,0 +1,50 @@
+{
+  "contents": {
+    "twoColumnBrowseResultsRenderer": {
+      "tabs": [
+        {
+          "tabRenderer": {
+            "selected": true,
+            "content": {
+              "sectionListRenderer": {
+                "contents": [
+                  {
+                    "itemSectionRenderer": {
+                      "contents": [
+                        {
+                          "lockupViewModel": {
+                            "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+                            "contentId": "vid00000000",
+                            "metadata": {
+                              "lockupMetadataViewModel": {
+                                "title": { "content": "Chart video 0" },
+                                "metadata": {
+                                  "contentMetadataViewModel": {
+                                    "metadataRows": [
+                                      { "metadataParts": [{ "text": { "content": "Chart channel" } }] },
+                                      { "badges": [{ "badgeViewModel": { "iconName": "STAR_SHOOTING", "badgeText": "#9 hyped" } }] }
+                                    ]
+                                  }
+                                }
+                              }
+                            },
+                            "contentImage": {
+                              "thumbnailViewModel": {
+                                "image": { "sources": [{ "url": "https://i.ytimg.com/vi/vid00000000/hqdefault.jpg", "width": 480, "height": 360 }] },
+                                "overlays": [{ "thumbnailBottomOverlayViewModel": { "badges": [{ "thumbnailBadgeViewModel": { "text": "3:10" } }] } }]
+                              }
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

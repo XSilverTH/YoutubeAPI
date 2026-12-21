@@ -5,6 +5,7 @@ using YoutubeAPI.Models.Account;
 using YoutubeAPI.Models.Channels;
 using YoutubeAPI.Models.Comments;
 using YoutubeAPI.Models.Feeds;
+using YoutubeAPI.Models.Hype;
 using YoutubeAPI.Models.Playlists;
 using YoutubeAPI.Models.Search;
 using YoutubeAPI.Models.Streams;
@@ -290,6 +291,42 @@ public static class TableFormatter
         RenderContinuation(next, writer);
     }
 
+    public static void RenderHypeShelves(IReadOnlyList<HypeShelfOutput> shelves, TextWriter writer)
+    {
+        foreach (var shelf in shelves)
+        {
+            writer.WriteLine($"{shelf.Number}. {Safe(shelf.Title)}{(shelf.HasChart ? " (chart available)" : "")}");
+            foreach (var entry in shelf.PreviewEntries)
+                writer.WriteLine($"   {Safe(entry.Badge?.Label ?? "-")}  {Safe(entry.Title)} — {Safe(entry.ChannelName ?? "-")}");
+        }
+    }
+
+    public static void RenderHypeChart(IReadOnlyList<HypeChartEntry> entries, TextWriter writer)
+    {
+        var rows = entries.Select(entry => (IReadOnlyList<string>)
+        [
+            entry.Badge?.Label ?? "-", entry.VideoId.Value, Safe(entry.Title), Safe(entry.ChannelName ?? "-"),
+            entry.Duration?.ToString() ?? "-"
+        ]).ToList();
+        RenderTable(["Hype", "Video ID", "Title", "Channel", "Duration"], rows, writer);
+    }
+
+    public static void RenderHypeAvailability(HypeAvailabilityOutput result, TextWriter writer) =>
+        writer.WriteLine($"Free Hype for {result.VideoId.Value}: {(result.Available ? "available" : "unavailable")}.");
+
+    public static void RenderHypeFree(HypeFreeOutput result, TextWriter writer)
+    {
+        var status = result.Status switch
+        {
+            YoutubeAPI.Models.Hype.FreeHypeStatus.Confirmed => "confirmed",
+            YoutubeAPI.Models.Hype.FreeHypeStatus.Unavailable => "unavailable",
+            _ => "indeterminate (the submission may have completed; no retry was made)"
+        };
+        writer.WriteLine($"Free Hype for {result.VideoId.Value}: {status}.");
+        if (result.ConfirmationText is not null) writer.WriteLine(Safe(result.ConfirmationText));
+        if (result.RemainingAllowanceText is not null) writer.WriteLine($"Remaining allowance: {Safe(result.RemainingAllowanceText)}");
+    }
+
     public static void RenderVideoSummary(Video video, TextWriter writer)
     {
         writer.WriteLine($"ID:           {Safe(video.Id.Value)}");
@@ -298,6 +335,7 @@ public static class TableFormatter
         writer.WriteLine($"Duration:     {FormatDuration(video.Duration)}");
         writer.WriteLine($"Upload Date:  {video.UploadDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "-"}");
         writer.WriteLine($"Live State:   {Safe(video.LiveState.ToString())}");
+        if (video.HypeBadge is { } hypeBadge) writer.WriteLine($"Hype:         {Safe(hypeBadge.Label)}");
         writer.WriteLine($"Views:        {video.Statistics.ViewCount?.ToString(CultureInfo.InvariantCulture) ?? "-"}");
         writer.WriteLine($"Likes:        {video.Statistics.LikeCount?.ToString(CultureInfo.InvariantCulture) ?? "-"}");
         writer.WriteLine($"Comments:     {video.Statistics.CommentCount?.ToString(CultureInfo.InvariantCulture) ?? "-"}");

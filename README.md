@@ -28,7 +28,32 @@ var video = await yt.Videos.GetAsync("https://www.youtube.com/watch?v=dQw4w9WgXc
 Console.WriteLine(video.Title);
 ```
 
-`YouTubeClient` exposes six operation clients: `Videos`, `Search`, `Channels`, `Playlists`, `Account`, and `Downloads` (`IDownloadsClient`). Video operations also expose comments as `Videos.Comments`.
+`YouTubeClient` exposes `Videos`, `Search`, `Channels`, `Playlists`, `Hype`, `Account`, and `Downloads`. Video operations also expose comments as `Videos.Comments`.
+
+## YouTube Hype
+
+Browse the [Hype leaderboard](https://www.youtube.com/feed/hype) without signing in. Each shelf includes preview entries and, when YouTube offers a full chart, a reference you can pass back to the client:
+
+```csharp
+using YoutubeAPI;
+
+using var yt = new YouTubeClient();
+var shelves = await yt.Hype.GetLeaderboardAsync();
+foreach (var shelf in shelves)
+    Console.WriteLine($"{shelf.Title} ({shelf.PreviewEntries.Count} preview entries)");
+
+if (shelves.FirstOrDefault(shelf => shelf.Chart is not null)?.Chart is { } chart)
+{
+    foreach (var entry in await yt.Hype.GetChartAsync(chart))
+        Console.WriteLine($"{entry.Badge?.Label ?? "—"}  {entry.Title}");
+}
+```
+
+YouTube determines the regional leaderboard. A badge's rank is the one shown by YouTube, not the entry's position in a topic chart. `yt.Videos.GetAsync(...)` also returns `Video.HypeBadge` when YouTube shows it on the watch page. A missing badge does not indicate how many points the video has or whether you can Hype it.
+
+With a signed-in client, `yt.Hype.IsFreeHypeAvailableAsync(videoId)` checks for the action without submitting it. `yt.Hype.HypeFreeAsync(videoId)` sends one free Hype if offered; you can't undo it. The result distinguishes `Unavailable`, `Confirmed`, and `Indeterminate`. After an indeterminate result, check YouTube before trying again: the Hype may have counted. Any remaining-allowance text is YouTube's display text, not a numeric quota. Paid Hype is not supported.
+
+For dependency injection, register `IHypeClient` from your `YouTubeClient.Hype` instance. `IYouTubeClient` is unchanged.
 
 ## `ytapi` command-line client
 
@@ -73,6 +98,17 @@ ytapi video heatmap YE7VzlLtp-4 --json --pretty > bunny-heatmap.json
 ```
 
 The text summary distinguishes YouTube's highlighted regions from the segment with the highest score. `--at` accepts seconds, `mm:ss`, or `hh:mm:ss`, with optional fractional seconds. JSON keeps the full timeline even when you inspect one timestamp. If YouTube didn't supply a heatmap, the result has `heatmap: null`; a failed request is an error.
+
+### Browse Hype charts
+
+```sh
+ytapi hype leaderboard --text
+ytapi hype chart 1 --text
+ytapi hype availability VIDEO --cookies /private/path/cookies.txt
+ytapi hype free VIDEO --cookies /private/path/cookies.txt
+```
+
+Pass the shelf number shown by `hype leaderboard` to `hype chart`. `VIDEO` is a video ID or URL. `hype free` asks for confirmation; use `--yes` only if you intend to submit, including in a non-interactive shell. `video info` includes the watch-page Hype badge when available.
 
 ### Download media
 

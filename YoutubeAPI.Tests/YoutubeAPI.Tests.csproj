@@ -12,6 +12,7 @@
 
     <ItemGroup>
         <None Update="Fixtures/ReplayHeatmap*.json" CopyToOutputDirectory="PreserveNewest"/>
+        <None Update="Fixtures/Hype*.json" CopyToOutputDirectory="PreserveNewest"/>
     </ItemGroup>
 
     <ItemGroup>

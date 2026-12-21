@@ -1,0 +1,74 @@
+{
+  "contents": {
+    "twoColumnBrowseResultsRenderer": {
+      "tabs": [
+        { "tabRenderer": { "selected": false, "tabIdentifier": "music_tab", "content": { "sectionListRenderer": { "contents": [] } } } },
+        {
+          "tabRenderer": {
+            "selected": true,
+            "tabIdentifier": "top_100_tab",
+            "content": {
+              "sectionListRenderer": {
+                "contents": [
+                  {
+                    "itemSectionRenderer": {
+                      "contents": [
+                        { "promoRenderer": { "title": { "simpleText": "Promo ignored" } } },
+                        {
+                          "shelfRenderer": {
+                            "title": { "simpleText": "Top 100" },
+                            "content": {
+                              "horizontalListRenderer": {
+                                "items": [
+                                  {
+                                    "gridVideoRenderer": {
+                                      "videoId": "vid00000001",
+                                      "title": { "simpleText": "Preview one" },
+                                      "shortBylineText": { "simpleText": "Channel A" },
+                                      "thumbnailOverlays": [{ "thumbnailOverlayTimeStatusRenderer": { "text": { "simpleText": "3:10" } } }],
+                                      "badges": [{ "metadataBadgeRenderer": { "icon": { "iconType": "STAR_SHOOTING" }, "label": "#9 hyped" } }]
+                                    }
+                                  },
+                                  {
+                                    "gridVideoRenderer": {
+                                      "videoId": "vid00000002",
+                                      "title": { "simpleText": "Preview two" },
+                                      "shortBylineText": { "simpleText": "Channel B" },
+                                      "badges": [{ "metadataBadgeRenderer": { "icon": { "iconType": "STAR_SHOOTING" }, "label": "Hyped" } }]
+                                    }
+                                  }
+                                ]
+                              }
+                            },
+                            "menu": { "menuRenderer": { "topLevelButtons": [{ "buttonRenderer": { "navigationEndpoint": {
+                              "commandMetadata": { "webCommandMetadata": { "apiUrl": "/youtubei/v1/browse" } },
+                              "browseEndpoint": { "browseId": "VLOL_top_chart", "params": "synthetic-top-params" }
+                            } } }] } }
+                          }
+                        },
+                        {
+                          "shelfRenderer": {
+                            "title": { "simpleText": "Gaming" },
+                            "content": { "horizontalListRenderer": { "items": [{ "gridVideoRenderer": {
+                              "videoId": "vid00000003",
+                              "title": { "simpleText": "Game video" },
+                              "shortBylineText": { "simpleText": "Game channel" }
+                            } }] } },
+                            "menu": { "menuRenderer": { "topLevelButtons": [{ "buttonRenderer": { "navigationEndpoint": {
+                              "commandMetadata": { "webCommandMetadata": { "apiUrl": "/youtubei/v1/browse" } },
+                              "browseEndpoint": { "browseId": "VLOL_gaming_chart" }
+                            } } }] } }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

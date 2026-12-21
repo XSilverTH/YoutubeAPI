@@ -1,0 +1,18 @@
+{
+  "contents": {
+    "twoColumnWatchNextResults": {
+      "results": { "results": { "contents": [
+        { "videoPrimaryInfoRenderer": { "videoActions": { "menuRenderer": { "items": [
+          { "menuServiceItemRenderer": {
+            "icon": { "iconType": "STAR_SHOOTING" },
+            "serviceEndpoint": {
+              "commandMetadata": { "webCommandMetadata": { "sendPost": true, "apiUrl": "/youtubei/v1/pdg/get_pdg_buy_flow" } },
+              "getPdgBuyFlowCommand": { "params": "synthetic-action-value" },
+              "clickTrackingParams": "synthetic-click-value"
+            }
+          } }
+        ] } } } }
+      ] } }
+    }
+  }
+}

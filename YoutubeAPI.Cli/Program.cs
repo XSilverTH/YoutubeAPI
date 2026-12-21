@@ -58,6 +58,7 @@ public static class Program
         root.Arguments.Add(target);
         definitions.AddToCommand(root);
         root.Subcommands.Add(VideoCommands.Build(definitions));
+        root.Subcommands.Add(HypeCommands.Build(definitions));
         root.Subcommands.Add(DownloadCommands.Build(definitions));
         root.Subcommands.Add(ChannelCommands.Build(definitions));
         root.Subcommands.Add(PlaylistCommands.Build(definitions));
