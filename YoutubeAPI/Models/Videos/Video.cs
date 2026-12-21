@@ -59,8 +59,25 @@ public sealed record Video(
     /// <summary>Gets information cards and the end screen reported by the loaded YouTube responses.</summary>
     public VideoInteractivity Interactivity { get; init; } = VideoInteractivity.Empty;
 
-[JsonIgnore]
+    /// <summary>Gets YouTube's Most replayed heatmap, if included with this video's metadata.</summary>
+    /// <remarks>Reading this property never sends a request. Use <see cref="GetReplayHeatmapAsync"/> to surface watch-data request failures.</remarks>
+    public VideoReplayHeatmap? ReplayHeatmap { get; init; }
+
+    [JsonIgnore]
+    internal ModelState<bool> HasReplayHeatmapResult { get; init; }
+
+    [JsonIgnore]
     internal ModelState<PlaybackTrackingInfo?> Tracking { get; init; }
+
+    /// <summary>Gets YouTube's Most replayed heatmap, or <c>null</c> if unavailable.</summary>
+    /// <remarks>Reuses the metadata result when available. Otherwise requests watch data through the attached client.</remarks>
+    public Task<VideoReplayHeatmap?> GetReplayHeatmapAsync(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return ReplayHeatmap is not null || HasReplayHeatmapResult.Value
+            ? Task.FromResult(ReplayHeatmap)
+            : Owner.RequireClient().Videos.GetReplayHeatmapAsync(Id, cancellationToken);
+    }
 
     public PlaybackTracker CreatePlaybackTracker() =>
         Owner.RequireClient().Videos.CreatePlaybackTracker(this);

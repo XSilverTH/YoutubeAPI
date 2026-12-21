@@ -64,6 +64,15 @@ ytapi video interactive be4JB2Xe0Vc --json --save ./pbs-interactive
 ```
 
 `--save` writes `interactivity.json` and the supplied images without downloading any video or following any card link. Add `--no-images` to save only metadata. `video info --json` also includes the interactive metadata.
+### Inspect Most replayed data
+
+```sh
+ytapi video heatmap YE7VzlLtp-4 --text
+ytapi video heatmap YE7VzlLtp-4 --at 9:15.210 --text
+ytapi video heatmap YE7VzlLtp-4 --json --pretty > bunny-heatmap.json
+```
+
+The text summary distinguishes YouTube's highlighted regions from the segment with the highest score. `--at` accepts seconds, `mm:ss`, or `hh:mm:ss`, with optional fractional seconds. JSON keeps the full timeline even when you inspect one timestamp. If YouTube didn't supply a heatmap, the result has `heatmap: null`; a failed request is an error.
 
 ### Download media
 
@@ -84,6 +93,8 @@ Combined audio/video is the default. `--quality 1080p` caps video height; `--pre
 At the same resolution and frame rate, the downloader prefers AV1, then VP9, then H.264 when available, rather than defaulting to the largest stream.
 
 `--subtitles` writes sidecars for all available subtitle languages; use `--sub-langs en,en-US` to write only selected languages. `--thumbnail` writes a thumbnail sidecar. `--storyboards` writes a `.storyboards.zip` sidecar if YouTube provides finite storyboard levels. `--embed-subs` embeds the selected subtitle tracks (all by default), and `--embed-thumbnail` embeds the thumbnail; neither embed option writes a sidecar by itself. Sidecar paths are included in results.
+
+Use `ytapi download YE7VzlLtp-4 --write-metadata` to save the video metadata, including the complete replay heatmap when available, to `<media-path>.info.json`. In library downloads, set `DownloadOptions.WriteMetadata`.
 
 `-o` / `--output` sets the output filename template; `--output-dir` selects its directory (including a caller-controlled directory in a template). The default template is `%(title)s [%(id)s].%(ext)s`. Supported substitutions are title, video ID, and extension; substituted metadata is sanitized. Existing-file handling defaults to rename to avoid clobbering; choose `--overwrite` to replace or `--skip-existing` to leave existing files untouched. These conflict options are mutually exclusive.
 
@@ -242,6 +253,47 @@ var json = JsonSerializer.Serialize(video.Interactivity,
 ```
 
 Pass `includeImages: false` to archive just the metadata. To download one referenced image, pass its `Thumbnail.Url` and the desired file path to `yt.Downloads.DownloadThumbnailAsync`.
+## Most replayed heatmaps
+
+If you're already fetching video details, read `Video.ReplayHeatmap`; it uses the same watch response as other metadata and doesn't add a request. If you only need the timeline, use `Videos.GetReplayHeatmapAsync` with a `VideoId`, ID string, or supported URL.
+
+```csharp
+using System.Text.Json;
+using YoutubeAPI;
+
+using var yt = new YouTubeClient();
+var video = await yt.Videos.GetAsync("https://youtu.be/YE7VzlLtp-4");
+
+if (video.ReplayHeatmap is { } heatmap)
+{
+    // YouTube's highlighted moment, if supplied.
+    if (heatmap.Highlights.FirstOrDefault() is { } highlight)
+        Console.WriteLine($"{highlight.Label}: {highlight.Timestamp ?? highlight.Start}");
+
+    // The highest score in the supplied timeline, computed locally.
+    if (heatmap.HighestIntensitySegment is { } peak)
+        Console.WriteLine($"Highest score: {peak.Start}–{peak.End}");
+
+    var at = heatmap.GetSegmentAt(TimeSpan.FromMinutes(9));
+    Console.WriteLine(at?.NormalizedIntensity is { } score ? $"{score:G}" : "No score here");
+
+    // Plot each original interval as a bar from Start to End without resampling.
+    var window = heatmap.GetSegmentsInRange(TimeSpan.FromMinutes(9), TimeSpan.FromMinutes(10));
+    foreach (var segment in window)
+        if (segment.NormalizedIntensity is { } intensity)
+            Console.WriteLine(FormattableString.Invariant(
+                $"{segment.Start.TotalSeconds}\t{segment.End.TotalSeconds}\t{intensity}"));
+
+    using var archive = File.Create("bunny-heatmap.json");
+    await JsonSerializer.SerializeAsync(archive, heatmap);
+}
+```
+
+The score is YouTube's normalized replay intensity for this video, not a view count, a retention percentage, or private creator analytics. Scores aren't comparable between videos as absolute replay frequencies. Zero is a supplied score; `null` is missing or invalid. `Highlights` preserves the timestamps, visible ranges, and labels YouTube supplied, and a highlight can differ from or span several scored segments. `HighestIntensitySegment` ignores missing scores and returns the earliest segment on a tie.
+
+Segments are start-inclusive and end-exclusive: a shared boundary belongs to the next segment, and gaps and the final end have no containing segment. Range queries return original segments intersecting `[start, end)` without clipping them. Use `Segments` to plot or archive the whole timeline. For NativeAOT, register `VideoReplayHeatmap` in your `System.Text.Json` source-generation context.
+
+`Videos.GetReplayHeatmapAsync` returns `null` when YouTube supplies no usable heatmap and throws on request failure. `Video.GetReplayHeatmapAsync` reuses the metadata result or requests watch data from the attached client if that result wasn't retrieved. Availability depends on what YouTube sends; the library doesn't infer a heatmap from duration, views, or live status.
 
 ## Stream manifests and transcripts
 

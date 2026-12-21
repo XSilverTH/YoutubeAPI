@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Text.Json.Serialization;
 using YoutubeAPI.Infrastructure;
 
 namespace YoutubeAPI.Models.ValueTypes;
@@ -13,6 +14,7 @@ public readonly record struct VideoId
     /// </summary>
     /// <param name="value">The 11-character video identifier.</param>
     /// <exception cref="ArgumentException">Thrown when the value is not a valid 11-character video ID.</exception>
+    [JsonConstructor]
     public VideoId(string value)
     {
         if (!TryParse(value, out var parsed))

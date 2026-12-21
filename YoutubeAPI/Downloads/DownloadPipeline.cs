@@ -1,13 +1,15 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using YoutubeAPI.Models.Streams;
 using YoutubeAPI.Models.ValueTypes;
 using YoutubeAPI.Models.Videos;
 
 namespace YoutubeAPI.Downloads;
 
-internal sealed class DownloadPipeline
+internal sealed partial class DownloadPipeline
 {
     private readonly HttpClient _http;
     private readonly Func<VideoId, CancellationToken, Task<Video>> _getVideo;
@@ -192,6 +194,14 @@ internal sealed class DownloadPipeline
                         artifacts.Add(archive);
                     }
                 }
+                string? videoMetadata = null;
+                if (options.WriteMetadata)
+                {
+                    videoMetadata = Path.Combine(work, "metadata.info.json");
+                    await using var metadataStream = new FileStream(videoMetadata, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.Asynchronous);
+                    await JsonSerializer.SerializeAsync(metadataStream, video, VideoMetadataJsonContext.Default.Video, token).ConfigureAwait(false);
+                    artifacts.Add(videoMetadata);
+                }
                 if (options.ConflictPolicy == DownloadConflictPolicy.Rename && File.Exists(output))
                     throw new IOException("The reserved output path was created by another process.");
                 string? tempOutput = null;
@@ -206,7 +216,8 @@ internal sealed class DownloadPipeline
                 token.ThrowIfCancellationRequested();
                 foreach (var artifact in artifacts)
                 {
-                    var dest = output + "." + Path.GetFileName(artifact);
+                    var isMetadata = string.Equals(artifact, videoMetadata, StringComparison.Ordinal);
+                    var dest = isMetadata ? output + ".info.json" : output + "." + Path.GetFileName(artifact);
                     if (File.Exists(dest) && options.ConflictPolicy != DownloadConflictPolicy.Overwrite)
                         throw new IOException($"The requested sidecar already exists: {dest}");
                     File.Move(artifact, dest, options.ConflictPolicy == DownloadConflictPolicy.Overwrite);
@@ -323,6 +334,11 @@ internal sealed class DownloadPipeline
             catch (IOException exception) when (policy == DownloadConflictPolicy.Rename && IsSharingViolation(exception)) { }
         }
     }
+
+    [JsonSerializable(typeof(Video))]
+    [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
+    private partial class VideoMetadataJsonContext : JsonSerializerContext;
 
     private static bool IsSharingViolation(IOException exception) =>
         OperatingSystem.IsWindows() ? (exception.HResult & 0xffff) is 32 or 33 :

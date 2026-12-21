@@ -15,6 +15,7 @@ namespace YoutubeAPI.Infrastructure;
 internal interface IYouTubeVideosHandler
 {
     Task<Video> GetAsync(VideoId videoId, CancellationToken cancellationToken);
+    Task<VideoReplayHeatmap?> GetReplayHeatmapAsync(VideoId videoId, CancellationToken cancellationToken);
     Task<StreamManifest> GetStreamManifestAsync(VideoId videoId, bool enableExperimentalFastStartup, CancellationToken cancellationToken);
     Task<StoryboardManifest> GetStoryboardManifestAsync(VideoId videoId, CancellationToken cancellationToken);
     Task<VideoPlaybackProgress?> GetPlaybackProgressAsync(VideoId videoId, CancellationToken cancellationToken);

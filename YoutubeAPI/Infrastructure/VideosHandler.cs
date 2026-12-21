@@ -61,7 +61,7 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
         try
         {
             var playerTask = FetchPlayerDataAsync(videoId, cancellationToken);
-            var nextTask = FetchNextAsync(videoId, cancellationToken);
+            var nextTask = FetchNextAsync(videoId, cancellationToken, includeReplayHeatmap: true);
 
             await Task.WhenAll(playerTask, nextTask).ConfigureAwait(false);
 
@@ -175,6 +175,8 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
                 StructuredMetadata = structuredMetadata,
                 Chapters = nextData?.Chapters ?? [],
                 Interactivity = VideoInteractivityParser.Merge(playerData?.Interactivity, nextData?.Interactivity),
+                ReplayHeatmap = nextData?.ReplayHeatmap,
+                HasReplayHeatmapResult = new(nextData is not null),
                 Tracking = new(playerData?.PlaybackTracking)
             };
 
@@ -193,6 +195,20 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
             throw new YouTubeRequestException(
                 $"Failed to load video '{videoId}': {InnerTubeSession.Sanitize(ex.Message)}", "video.get", null, ex);
         }
+    }
+
+    public async Task<VideoReplayHeatmap?> GetReplayHeatmapAsync(VideoId videoId, CancellationToken cancellationToken)
+    {
+        using var doc = await session.GetCachedVideoNextDocumentAsync(videoId, cancellationToken).ConfigureAwait(false);
+        return ReadReplayHeatmap(doc.RootElement, videoId);
+    }
+
+    private static VideoReplayHeatmap? ReadReplayHeatmap(JsonElement root, VideoId videoId)
+    {
+        if (root.ValueKind != JsonValueKind.Object || root.TryGetProperty("error", out _))
+            throw new YouTubeProtocolException($"Unexpected watch response for video '{videoId}'.");
+
+        return ReplayHeatmapParser.Parse(root, videoId);
     }
 
     public async Task<StreamManifest> GetStreamManifestAsync(
@@ -388,14 +404,18 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
         return playerDoc == null ? null : ParsePlayerResponse(playerDoc.RootElement);
     }
 
-    private async Task<NextVideoData?> FetchNextAsync(VideoId videoId, CancellationToken cancellationToken)
+    private async Task<NextVideoData?> FetchNextAsync(
+        VideoId videoId, CancellationToken cancellationToken, bool includeReplayHeatmap = false)
     {
         try
         {
             using var doc = await session.GetCachedVideoNextDocumentAsync(videoId, cancellationToken)
                 .ConfigureAwait(false);
 
-            return ParseNextResponse(doc.RootElement);
+            var data = ParseNextResponse(doc.RootElement);
+            if (includeReplayHeatmap)
+                data.ReplayHeatmap = ReadReplayHeatmap(doc.RootElement, videoId);
+            return data;
         }
         catch (OperationCanceledException)
         {
@@ -788,6 +808,7 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
         public List<VideoAttributeItem> Music { get; } = [];
         public List<VideoChapter> Chapters { get; } = [];
         public VideoInteractivity? Interactivity { get; init; }
+        public VideoReplayHeatmap? ReplayHeatmap { get; set; }
     }
 
     private static void ParseSuperTitleHashtags(JsonElement primary, List<string> hashtags)
@@ -876,7 +897,8 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
 
         foreach (var entry in markersMap.EnumerateArray())
         {
-            var key = entry.TryGetProperty("key", out var keyEl) ? keyEl.GetString() : null;
+            var keyElement = entry.GetPropertyOrDefault("key");
+            var key = keyElement.ValueKind == JsonValueKind.String ? keyElement.GetString() : null;
             var isDescription = string.Equals(key, "DESCRIPTION_CHAPTERS", StringComparison.Ordinal) ||
                                 string.Equals(key, "CHAPTERS", StringComparison.Ordinal);
             var isAuto = string.Equals(key, "AUTO_CHAPTERS", StringComparison.Ordinal);

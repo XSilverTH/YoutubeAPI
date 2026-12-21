@@ -13,6 +13,13 @@ public interface IVideosClient
     PlaybackTracker CreatePlaybackTracker(Video video);
     Task<Video> GetAsync(VideoId videoId, CancellationToken cancellationToken = default);
     Task<Video> GetAsync(string videoId, CancellationToken cancellationToken = default);
+    /// <summary>Gets YouTube's Most replayed heatmap, or <c>null</c> if no usable data was supplied.</summary>
+    /// <remarks>A failed request throws rather than returning <c>null</c>.</remarks>
+    async Task<VideoReplayHeatmap?> GetReplayHeatmapAsync(VideoId videoId, CancellationToken cancellationToken = default) =>
+        (await GetAsync(videoId, cancellationToken).ConfigureAwait(false)).ReplayHeatmap;
+    /// <summary>Gets YouTube's Most replayed heatmap for a video ID or URL, or <c>null</c> if unavailable.</summary>
+    Task<VideoReplayHeatmap?> GetReplayHeatmapAsync(string videoId, CancellationToken cancellationToken = default) =>
+        GetReplayHeatmapAsync(VideoId.Parse(videoId), cancellationToken);
     Task<StreamManifest> GetStreamManifestAsync(VideoId videoId, CancellationToken cancellationToken = default);
     /// <summary>Resolves streams, optionally opting out of the client's experimental fast-startup setting for this request.</summary>
     Task<StreamManifest> GetStreamManifestAsync(VideoId videoId, bool enableExperimentalFastStartup, CancellationToken cancellationToken) =>
@@ -64,6 +71,13 @@ public sealed class YouTubeVideosClient : IVideosClient
         _handler.GetAsync(videoId, cancellationToken);
     public Task<Video> GetAsync(string videoId, CancellationToken cancellationToken = default) =>
         GetAsync(VideoId.Parse(videoId), cancellationToken);
+
+    /// <inheritdoc />
+    public Task<VideoReplayHeatmap?> GetReplayHeatmapAsync(VideoId videoId, CancellationToken cancellationToken = default) =>
+        _handler.GetReplayHeatmapAsync(videoId, cancellationToken);
+    /// <inheritdoc />
+    public Task<VideoReplayHeatmap?> GetReplayHeatmapAsync(string videoId, CancellationToken cancellationToken = default) =>
+        GetReplayHeatmapAsync(VideoId.Parse(videoId), cancellationToken);
 
     public Task<StreamManifest> GetStreamManifestAsync(VideoId videoId, CancellationToken cancellationToken = default) =>
         GetStreamManifestAsync(videoId, true, cancellationToken);

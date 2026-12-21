@@ -456,6 +456,77 @@ public class SessionTests
     }
 
     [Fact]
+    public async Task ReplayHeatmapUsesWatchDataAndAttachedVideoReusesItsTimeline()
+    {
+        var handler = new CountingEndpointHandler(nextResponse:
+            """
+            {
+              "frameworkUpdates": {"entityBatchUpdate": {"mutations": [{"payload": {
+                "macroMarkersListEntity": {
+                  "externalVideoId": "dQw4w9WgXcQ",
+                  "markersList": {
+                    "markerType": "MARKER_TYPE_HEATMAP",
+                    "markers": [{"startMillis": "0", "durationMillis": "2140", "intensityScoreNormalized": 1}]
+                  }
+                }
+              }}]}}
+            }
+            """);
+        var clock = new MutableTimeProvider(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
+        using var http = new HttpClient(handler);
+        using var client = new YouTubeClient(http, new YouTubeClientOptions { TimeProvider = clock });
+        const string url = "https://youtu.be/dQw4w9WgXcQ";
+
+        var heatmap = Assert.IsType<Models.Videos.VideoReplayHeatmap>(await client.Videos.GetReplayHeatmapAsync(url));
+        Assert.Equal(TimeSpan.FromMilliseconds(2140), heatmap.HighestIntensitySegment?.Duration);
+        Assert.Equal(0, handler.Count("player"));
+        Assert.Equal(1, handler.Count("next"));
+
+        var video = await client.Videos.GetAsync(VideoId.Parse(url));
+        Assert.NotNull(video.ReplayHeatmap);
+        Assert.Equal(1, handler.Count("player"));
+        Assert.Equal(1, handler.Count("next"));
+
+        clock.Advance(TimeSpan.FromSeconds(25));
+        Assert.Same(video.ReplayHeatmap, await video.GetReplayHeatmapAsync());
+        Assert.Equal(1, handler.Count("next"));
+    }
+
+    [Fact]
+    public async Task ReplayHeatmapDistinguishesUnavailableDataFromRequestFailure()
+    {
+        var unavailable = new CountingEndpointHandler(nextResponse: """{"contents":{}}""");
+        using var unavailableHttp = new HttpClient(unavailable);
+        using var unavailableClient = new YouTubeClient(unavailableHttp);
+        var id = VideoId.Parse("dQw4w9WgXcQ");
+        Assert.Null(await unavailableClient.Videos.GetReplayHeatmapAsync(id));
+
+        var clock = new MutableTimeProvider(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
+        var failed = new CountingEndpointHandler(nextStatus: HttpStatusCode.ServiceUnavailable);
+        using var failedHttp = new HttpClient(failed);
+        using var failedClient = new YouTubeClient(failedHttp, new YouTubeClientOptions { TimeProvider = clock });
+        var video = await failedClient.Videos.GetAsync(id);
+        Assert.Null(video.ReplayHeatmap);
+        await Assert.ThrowsAsync<YouTubeRequestException>(() => video.GetReplayHeatmapAsync());
+        await Assert.ThrowsAsync<YouTubeRequestException>(() => failedClient.Videos.GetReplayHeatmapAsync(id));
+    }
+
+    [Fact]
+    public async Task AttachedVideoReusesKnownAbsenceAfterCacheExpiration()
+    {
+        var clock = new MutableTimeProvider(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
+        var handler = new CountingEndpointHandler(nextResponse: """{"contents":{}}""");
+        using var http = new HttpClient(handler);
+        using var client = new YouTubeClient(http, new YouTubeClientOptions { TimeProvider = clock });
+
+        var video = await client.Videos.GetAsync("dQw4w9WgXcQ");
+        clock.Advance(TimeSpan.FromSeconds(25));
+
+        Assert.Null(await video.GetReplayHeatmapAsync());
+        Assert.Equal(1, handler.Count("next"));
+    }
+
+    [Fact]
     public async Task ChannelHandleResolutionAndHeaderMetadataAreCachedAcrossHandlers()
     {
         var handler = new CountingEndpointHandler();
@@ -573,7 +644,8 @@ public class SessionTests
         public void Advance(TimeSpan delta) => _utcNow += delta;
     }
 
-    private sealed class CountingEndpointHandler : HttpMessageHandler
+    private sealed class CountingEndpointHandler(
+        string? nextResponse = null, HttpStatusCode nextStatus = HttpStatusCode.OK) : HttpMessageHandler
     {
         private readonly Lock _sync = new();
         private readonly Dictionary<string, int> _counts = new(StringComparer.Ordinal);
@@ -648,7 +720,7 @@ public class SessionTests
                       }
                     }
                     """,
-                "next" =>
+                "next" => nextResponse ??
                     """
                     {
                       "contents": {
@@ -731,7 +803,7 @@ public class SessionTests
                 _ => "{}"
             };
 
-            return new HttpResponseMessage(HttpStatusCode.OK)
+            return new HttpResponseMessage(endpoint == "next" ? nextStatus : HttpStatusCode.OK)
             {
                 Content = new StringContent(json, Encoding.UTF8, "application/json")
             };
