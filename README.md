@@ -74,7 +74,7 @@ Combined audio/video is the default. `--quality 1080p` caps video height; `--pre
 
 At the same resolution and frame rate, the downloader prefers AV1, then VP9, then H.264 when available, rather than defaulting to the largest stream.
 
-`--subtitles` writes sidecars for all available subtitle languages; use `--sub-langs en,en-US` to write only selected languages. `--thumbnail` writes a thumbnail sidecar. `--embed-subs` embeds the selected subtitle tracks (all by default), and `--embed-thumbnail` embeds the thumbnail; neither embed option writes a sidecar by itself. Sidecar paths are included in results.
+`--subtitles` writes sidecars for all available subtitle languages; use `--sub-langs en,en-US` to write only selected languages. `--thumbnail` writes a thumbnail sidecar. `--storyboards` writes a `.storyboards.zip` sidecar if YouTube provides finite storyboard levels. `--embed-subs` embeds the selected subtitle tracks (all by default), and `--embed-thumbnail` embeds the thumbnail; neither embed option writes a sidecar by itself. Sidecar paths are included in results.
 
 `-o` / `--output` sets the output filename template; `--output-dir` selects its directory (including a caller-controlled directory in a template). The default template is `%(title)s [%(id)s].%(ext)s`. Supported substitutions are title, video ID, and extension; substituted metadata is sanitized. Existing-file handling defaults to rename to avoid clobbering; choose `--overwrite` to replace or `--skip-existing` to leave existing files untouched. These conflict options are mutually exclusive.
 
@@ -190,6 +190,52 @@ await foreach (var item in yt.Playlists.GetItemsAsync(playlistId, cancellationTo
 Some videos require a JavaScript runtime for playback and downloads. Install Node.js and make sure `node` is on `PATH` before starting the application. On Linux, YoutubeAPI can also use the `jsc` shell supplied by WebKitGTK.
 
 `Videos.GetStreamManifestAsync(videoId)` returns stream metadata, including available audio, video, and muxed stream information and caption tracks. Transcript enumeration is available through the video transcript methods. `YoutubeAPI.Downloads` can select and download supported streams, with optional ffmpeg processing; the API does not record live HLS/DASH streams.
+
+## Storyboards and seek previews
+
+Fetch a storyboard manifest once for a video. Looking up successive seek positions is then local: each frame gives you the original sheet URL and a pixel rectangle to display in your player.
+
+```csharp
+using YoutubeAPI;
+
+using var yt = new YouTubeClient();
+var storyboards = await yt.Videos.GetStoryboardManifestAsync("https://youtu.be/dQw4w9WgXcQ");
+// If you already have a fetched Video, use await video.GetStoryboardManifestAsync().
+
+if (storyboards.GetFrameAt(TimeSpan.FromSeconds(30)) is { } preview)
+{
+    Console.WriteLine(preview.Sheet.Url);
+    Console.WriteLine($"Crop: {preview.X}, {preview.Y}, {preview.Width} × {preview.Height}");
+}
+```
+
+`Levels` lists all finite storyboard resolutions. Use `GetLevel(level)` to choose an exact level or `GetBestLevel(maxWidth: 160, maxHeight: 90)` to choose the largest that fits. Each level exposes its frame interval, grid, and frame and sheet counts. `Frames` and `Sheets` enumerate metadata on demand, and `GetFrame(index)` and `GetSheet(index)` use zero-based indexes. `GetFrameAt` selects the scheduled frame at or immediately before a position; it returns `null` when no preview covers that position.
+
+```csharp
+if (storyboards.GetBestLevel() is { } level)
+{
+    await level.GetSheet(0).DownloadAsync("original.jpg");
+    if (level.GetFrameAt(TimeSpan.FromSeconds(30)) is { } preview)
+        await preview.DownloadAsync("preview.png");
+    await storyboards.DownloadAsync("storyboards.zip");
+}
+```
+
+Each download also accepts a writable stream and leaves it open. The ZIP contains the original sheets at every finite level and `storyboard.json` with the grids, timing, and sheet paths for offline use. Only PNG extraction needs ffmpeg. It crops the requested sheet rather than downloading the video, and recently used sheet bytes are reused across frame extractions in the same client. Metadata, original sheet downloads, and ZIP archives require no image codec.
+
+Sheet URLs are temporary; `ExpiresAt` is available when YouTube supplies an explicit expiry. If a sheet expires, fetch a new manifest and select the frame or sheet again. Some videos have no storyboards; the library does not generate substitutes. A live player template, when present, is exposed separately as `Live` because it does not describe a finite timeline. Animated hover thumbnails on video cards are not seek previews and are not returned by this API.
+
+The CLI exposes the same operations:
+
+```sh
+ytapi video storyboards dQw4w9WgXcQ --text
+ytapi video storyboards info dQw4w9WgXcQ 2 --json
+ytapi video storyboards sheet dQw4w9WgXcQ 2 0 -o sheet.jpg
+ytapi video storyboards preview dQw4w9WgXcQ 00:30 --level 2 -o preview.png
+ytapi video storyboards archive dQw4w9WgXcQ -o storyboards.zip
+```
+
+The preview command accepts seconds or a clock time and picks the best available resolution unless you set `--level`. Standalone storyboard downloads replace the destination file and print its path (as a result object in JSON or NDJSON). Use `ytapi download --storyboards` to save the archive alongside a media download with the usual file-conflict policy.
 
 ## Optional cookie authentication
 

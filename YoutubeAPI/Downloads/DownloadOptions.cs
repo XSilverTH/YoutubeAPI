@@ -29,6 +29,7 @@ public sealed record DownloadOptions
     public DownloadConflictPolicy ConflictPolicy { get; init; } = DownloadConflictPolicy.Rename;
     public IReadOnlyList<string>? SubtitleLanguages { get; init; }
     public bool WriteThumbnail { get; init; }
+    public bool WriteStoryboards { get; init; }
     public bool EmbedSubtitles { get; init; }
     public bool EmbedThumbnail { get; init; }
     public int MaxRetries { get; init; } = 2;

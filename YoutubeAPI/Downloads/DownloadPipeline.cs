@@ -13,16 +13,19 @@ internal sealed class DownloadPipeline
     private readonly Func<VideoId, CancellationToken, Task<Video>> _getVideo;
     private readonly Func<VideoId, CancellationToken, Task<StreamManifest>> _getManifest;
     private readonly Func<VideoId, CancellationToken, Task<StreamManifest>>? _getStockManifest;
+    private readonly Func<VideoId, CancellationToken, Task<StoryboardManifest>>? _getStoryboardManifest;
     private readonly TimeProvider _clock;
 
     internal DownloadPipeline(HttpClient httpClient, Func<VideoId, CancellationToken, Task<Video>> videoResolver,
         Func<VideoId, CancellationToken, Task<StreamManifest>> manifestResolver, TimeProvider timeProvider,
-        Func<VideoId, CancellationToken, Task<StreamManifest>>? stockManifestResolver = null)
+        Func<VideoId, CancellationToken, Task<StreamManifest>>? stockManifestResolver = null,
+        Func<VideoId, CancellationToken, Task<StoryboardManifest>>? storyboardManifestResolver = null)
     {
         _http = httpClient;
         _getVideo = videoResolver;
         _getManifest = manifestResolver;
         _getStockManifest = stockManifestResolver;
+        _getStoryboardManifest = storyboardManifestResolver;
         _clock = timeProvider;
     }
 
@@ -169,12 +172,25 @@ internal sealed class DownloadPipeline
                 var subtitleFiles = options.SubtitleLanguages is not null || options.EmbedSubtitles
                     ? await DownloadSubtitlesAsync(manifest, work, options.SubtitleLanguages ?? ["*"], token).ConfigureAwait(false)
                     : Array.Empty<(string Path, string Language)>();
-                artifacts.AddRange(subtitleFiles.Select(x => x.Path));
+                if (options.SubtitleLanguages is not null)
+                    artifacts.AddRange(subtitleFiles.Select(x => x.Path));
                 string? thumbnail = null;
                 if (options.WriteThumbnail || options.EmbedThumbnail)
                 {
                     thumbnail = await DownloadThumbnailAsync(video, work, token).ConfigureAwait(false);
-                    if (thumbnail is not null) artifacts.Add(thumbnail);
+                    if (thumbnail is not null && options.WriteThumbnail && !options.EmbedThumbnail)
+                        artifacts.Add(thumbnail);
+                }
+                if (options.WriteStoryboards)
+                {
+                    var resolve = _getStoryboardManifest ?? throw new InvalidOperationException("No storyboard resolver is available.");
+                    var storyboards = await resolve(id, token).ConfigureAwait(false);
+                    if (storyboards.Levels.Count > 0)
+                    {
+                        var archive = Path.Combine(work, "storyboards.zip");
+                        await storyboards.DownloadAsync(archive, token).ConfigureAwait(false);
+                        artifacts.Add(archive);
+                    }
                 }
                 if (options.ConflictPolicy == DownloadConflictPolicy.Rename && File.Exists(output))
                     throw new IOException("The reserved output path was created by another process.");
@@ -190,9 +206,6 @@ internal sealed class DownloadPipeline
                 token.ThrowIfCancellationRequested();
                 foreach (var artifact in artifacts)
                 {
-                    var publish = artifact.EndsWith(".vtt", StringComparison.Ordinal) ? options.SubtitleLanguages is not null :
-                        options.WriteThumbnail && !options.EmbedThumbnail;
-                    if (!publish) continue;
                     var dest = output + "." + Path.GetFileName(artifact);
                     if (File.Exists(dest) && options.ConflictPolicy != DownloadConflictPolicy.Overwrite)
                         throw new IOException($"The requested sidecar already exists: {dest}");
@@ -212,8 +225,7 @@ internal sealed class DownloadPipeline
             }
             finally
             {
-                foreach (var artifact in artifacts) if (File.Exists(artifact)) File.Delete(artifact);
-                if (Directory.Exists(work)) Directory.Delete(work, true);
+                Directory.Delete(work, recursive: true);
             }
         }
     }

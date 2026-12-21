@@ -14,7 +14,8 @@ internal static class DownloadPrompt
         Subtitles,
         EmbedSubtitles,
         Thumbnail,
-        EmbedThumbnail
+        EmbedThumbnail,
+        Storyboards
     }
 
     internal static async Task<DownloadOptions> PromptOptionsAsync(
@@ -73,6 +74,7 @@ internal static class DownloadPrompt
         if (mode == DownloadMode.Combined)
             extrasPrompt.AddChoice(new Choice<DownloadExtra>(DownloadExtra.EmbedSubtitles, "Embed subtitles"));
         extrasPrompt.AddChoice(new Choice<DownloadExtra>(DownloadExtra.Thumbnail, "Download thumbnail"));
+        extrasPrompt.AddChoice(new Choice<DownloadExtra>(DownloadExtra.Storyboards, "Download storyboard sheets and metadata"));
         if (mode == DownloadMode.Combined || audioFormat != "opus")
             extrasPrompt.AddChoice(new Choice<DownloadExtra>(DownloadExtra.EmbedThumbnail, "Embed thumbnail"));
 
@@ -96,6 +98,7 @@ internal static class DownloadPrompt
             ConflictPolicy = DownloadConflictPolicy.Rename,
             SubtitleLanguages = subtitleLanguages,
             WriteThumbnail = extras.Contains(DownloadExtra.Thumbnail),
+            WriteStoryboards = extras.Contains(DownloadExtra.Storyboards),
             EmbedSubtitles = embedSubtitles,
             EmbedThumbnail = extras.Contains(DownloadExtra.EmbedThumbnail),
             MaxRetries = 2

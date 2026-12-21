@@ -23,6 +23,7 @@ internal static class DownloadCommands
         var subtitleLanguageOption = new Option<string?>("--sub-langs") { Description = "Write subtitle sidecars for these comma-separated language tags." };
         var thumbnail = new Option<bool>("--thumbnail") { Description = "Write thumbnail sidecar." };
         thumbnail.Aliases.Add("--write-thumbnail");
+        var storyboards = new Option<bool>("--storyboards") { Description = "Write storyboard sheets and metadata as a ZIP sidecar." };
         var embedSubs = new Option<bool>("--embed-subs") { Description = "Embed downloaded subtitles." };
         var embedThumbnail = new Option<bool>("--embed-thumbnail") { Description = "Embed thumbnail." };
         var output = new Option<string?>("--output") { Description = "Output filename template." };
@@ -47,7 +48,7 @@ internal static class DownloadCommands
         command.Arguments.Add(targets);
         command.Options.Add(quality); command.Options.Add(audio); command.Options.Add(audioFormat); command.Options.Add(subtitles);
         command.Options.Add(subtitleLanguageOption);
-        command.Options.Add(thumbnail); command.Options.Add(embedSubs); command.Options.Add(embedThumbnail);
+        command.Options.Add(thumbnail); command.Options.Add(storyboards); command.Options.Add(embedSubs); command.Options.Add(embedThumbnail);
         command.Options.Add(output); command.Options.Add(outputDir); command.Options.Add(concurrency); command.Options.Add(retries);
         command.Options.Add(keepPartial);
         command.Options.Add(ffmpeg); command.Options.Add(playlist); command.Options.Add(noPlaylist); command.Options.Add(preferMuxed);
@@ -125,6 +126,7 @@ internal static class DownloadCommands
                 ConflictPolicy = replace ? DownloadConflictPolicy.Overwrite : skip ? DownloadConflictPolicy.Skip : DownloadConflictPolicy.Rename,
                 SubtitleLanguages = subtitleLanguages,
                 WriteThumbnail = parse.GetValue(thumbnail),
+                WriteStoryboards = parse.GetValue(storyboards),
                 EmbedSubtitles = parse.GetValue(embedSubs),
                 EmbedThumbnail = parse.GetValue(embedThumbnail),
                 KeepPartialOnInterruption = parse.GetValue(keepPartial),

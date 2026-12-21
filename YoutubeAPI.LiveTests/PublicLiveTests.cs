@@ -26,6 +26,22 @@ public class PublicLiveTests
     }
 
     [Fact]
+    public async Task StoryboardPreviewLiveDownloadsAnOriginalSheet()
+    {
+        if (!LiveTestEnvironment.IsPublicEnabled())
+            return;
+
+        using var client = new YouTubeClient();
+        var manifest = await client.Videos.GetStoryboardManifestAsync(LiveTestEnvironment.KnownPublicVideoId);
+        Assert.NotEmpty(manifest.Levels);
+        var frame = manifest.GetFrameAt(TimeSpan.FromSeconds(30));
+        Assert.NotNull(frame);
+        using var sheet = new MemoryStream();
+        await frame.Value.Sheet.DownloadAsync(sheet);
+        Assert.True(sheet.Length > 0);
+    }
+
+    [Fact]
     public async Task GetTranscriptTracksAsyncLiveReturnsTracksAndCues()
     {
         if (!LiveTestEnvironment.IsPublicEnabled())

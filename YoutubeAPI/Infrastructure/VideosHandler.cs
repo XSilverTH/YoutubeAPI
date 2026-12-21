@@ -16,6 +16,44 @@ namespace YoutubeAPI.Infrastructure;
 
 internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTubeVideosHandler
 {
+    private StoryboardAssets? _storyboardAssets;
+
+    public async Task<StoryboardManifest> GetStoryboardManifestAsync(VideoId videoId, CancellationToken cancellationToken)
+    {
+        using var document = await session.GetCachedVideoPlayerDocumentAsync(videoId, cancellationToken).ConfigureAwait(false);
+        var assets = LazyInitializer.EnsureInitialized(ref _storyboardAssets, () => new StoryboardAssets(session));
+        var root = document.RootElement;
+        var manifest = StoryboardParser.Parse(videoId, root, assets);
+        if (manifest.Levels.Count > 0 || manifest.Live is not null)
+            return manifest;
+
+        var playability = root.GetPropertyOrDefault("playabilityStatus");
+        var status = playability.GetPropertyOrDefault("status");
+        var code = status.ValueKind == JsonValueKind.String ? status.GetString() : null;
+        var message = playability.GetPropertyOrDefault("reason");
+        var reason = message.ValueKind == JsonValueKind.String
+            ? InnerTubeSession.Sanitize(message.GetString() ?? code ?? "") : code;
+        if (code == "LOGIN_REQUIRED")
+        {
+            if (session.Options.Authentication is not null)
+                throw new AuthenticationExpiredException(reason ?? "This video requires login.");
+            throw new AuthenticationRequiredException(reason ?? "This video requires login.");
+        }
+
+        // Some player responses omit storyboards that are present in the initial watch page response.
+        using var watch = await session.GetWatchPlayerDocumentAsync(videoId, cancellationToken).ConfigureAwait(false);
+        if (watch is not null)
+        {
+            var watchManifest = StoryboardParser.Parse(videoId, watch.RootElement, assets);
+            if (watchManifest.Levels.Count > 0 || watchManifest.Live is not null)
+                return watchManifest;
+        }
+
+        if (code is not (null or "OK"))
+            throw new ResourceUnavailableException($"Video '{videoId}' is unavailable: {reason}");
+        return manifest;
+    }
+
     [GeneratedRegex("\"captionTracks\"\\s*:\\s*(\\[[^\\]]+\\])")]
     private static partial Regex CaptionTracksRegex();
     public async Task<Video> GetAsync(VideoId videoId, CancellationToken cancellationToken)

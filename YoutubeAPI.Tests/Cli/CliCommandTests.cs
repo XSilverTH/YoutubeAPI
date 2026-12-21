@@ -132,6 +132,39 @@ public sealed class CliCommandTests
         Assert.Contains("Cookie file not found", result.Stderr, StringComparison.OrdinalIgnoreCase);
     }
     [Fact]
+    public async Task StoryboardHelpExposesInspectionAndDownloadCommands()
+    {
+        using var cli = new IsolatedCli();
+        var result = await cli.Run("video", "storyboards", "--help");
+        Assert.Equal(0, result.ExitCode);
+        Assert.Contains("info", result.Stdout);
+        Assert.Contains("sheet", result.Stdout);
+        Assert.Contains("preview", result.Stdout);
+        Assert.Contains("archive", result.Stdout);
+    }
+
+    [Theory]
+    [InlineData("nonsense")]
+    [InlineData("-1")]
+    [InlineData("0:60")]
+    [InlineData("1:60:00")]
+    [InlineData("99999999999999999999999")]
+    public async Task StoryboardPreviewRejectsInvalidTimestampsBeforeNetwork(string timestamp)
+    {
+        using var cli = new IsolatedCli();
+        var result = await cli.Run("video", "storyboards", "preview", "dQw4w9WgXcQ", timestamp);
+        Assert.Equal(2, result.ExitCode);
+        Assert.Contains("Timestamp must be", result.Stderr);
+    }
+
+    [Theory]
+    [InlineData("90.5", 90.5)]
+    [InlineData("1:30.5", 90.5)]
+    [InlineData("1:02:03", 3723)]
+    public void StoryboardPreviewParsesSecondsAndClockTimes(string input, double seconds) =>
+        Assert.Equal(TimeSpan.FromSeconds(seconds), YoutubeAPI.Cli.Commands.StoryboardCommands.ParseTimestamp(input));
+
+    [Fact]
     public async Task HelpDocumentsMigrationAndPaginationIsScoped()
     {
         using var cli = new IsolatedCli();
