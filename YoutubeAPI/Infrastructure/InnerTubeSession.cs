@@ -493,6 +493,58 @@ internal sealed partial class InnerTubeSession : IDisposable
             cancellationToken);
     }
 
+    internal void InvalidateVideoPlayerCache(VideoId videoId) =>
+        _videoEndpointCache.Invalidate($"player:{videoId.Value}");
+
+    internal async Task<JsonDocument?> GetWatchPlayerDocumentAsync(VideoId videoId, CancellationToken cancellationToken)
+    {
+        ThrowIfDisposed();
+        using var request = new HttpRequestMessage(HttpMethod.Get,
+            $"{BaseYouTubeUrl}/watch?v={videoId.Value}&hl={Uri.EscapeDataString(Options.Language)}");
+        request.Headers.TryAddWithoutValidation("User-Agent", DefaultUserAgent);
+        request.Headers.TryAddWithoutValidation("Accept-Language", _acceptLanguageHeader);
+        request.Headers.TryAddWithoutValidation("Cookie", BuildCookieHeader(request.RequestUri!));
+
+        try
+        {
+            using var response = await HttpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+                .ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode) return null;
+            var html = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            return ParseWatchPlayerDocument(html);
+        }
+        catch (HttpRequestException)
+        {
+            return null;
+        }
+    }
+
+    [GeneratedRegex(@"\bytInitialPlayerResponse\s*=\s*(\{)", RegexOptions.CultureInvariant)]
+    private static partial Regex InitialPlayerResponseRegex();
+
+    private static JsonDocument? ParseWatchPlayerDocument(string html)
+    {
+        var match = InitialPlayerResponseRegex().Match(html);
+        if (!match.Success) return null;
+
+        var start = match.Groups[1].Index;
+        var quoted = false;
+        var depth = 0;
+        for (var i = start; i < html.Length; i++)
+        {
+            var ch = html[i];
+            if (ch == '"') quoted = !quoted;
+            else if (quoted && ch == '\\') i++;
+            else if (!quoted && ch == '{') depth++;
+            else if (!quoted && ch == '}' && --depth == 0)
+            {
+                try { return JsonDocument.Parse(html.AsMemory(start, i - start + 1)); }
+                catch (JsonException ex) { throw new YouTubeProtocolException("The watch page player response was malformed.", ex); }
+            }
+        }
+        throw new YouTubeProtocolException("The watch page player response was incomplete.");
+    }
+
     public Task<JsonDocument> GetCachedVideoNextDocumentAsync(VideoId videoId, CancellationToken cancellationToken)
     {
         return PostInnerTubeCachedDocumentAsync(

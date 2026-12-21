@@ -21,6 +21,7 @@ internal static class VideoCommands
             (client, id, ct) => client.Videos.GetAsync(id, ct),
             CliJsonContext.Default.Video, TableFormatter.RenderVideo));
         video.Subcommands.Add(BuildStreams(defs));
+        video.Subcommands.Add(StoryboardCommands.Build(defs));
         video.Subcommands.Add(BuildProgress(defs));
         video.Subcommands.Add(BuildTranscripts(defs));
         video.Subcommands.Add(BuildTranscript(defs));

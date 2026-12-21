@@ -70,6 +70,9 @@ public sealed record Video(
         Owner.RequireClient().Videos.GetTranscriptTracksAsync(Id, cancellationToken);
     public Task<StreamManifest> GetStreamManifestAsync(CancellationToken cancellationToken = default) =>
         Owner.RequireClient().Videos.GetStreamManifestAsync(Id, cancellationToken);
+    /// <summary>Gets YouTube's seek preview metadata without downloading any image sheets.</summary>
+    public Task<StoryboardManifest> GetStoryboardManifestAsync(CancellationToken cancellationToken = default) =>
+        Owner.RequireClient().Videos.GetStoryboardManifestAsync(Id, cancellationToken);
     public IAsyncEnumerable<CommentThread> GetCommentsAsync(CommentSort sort = CommentSort.Top, CancellationToken cancellationToken = default) =>
         Owner.RequireClient().Videos.Comments.GetThreadsAsync(Id, sort, cancellationToken);
     public Task LikeAsync(CancellationToken cancellationToken = default) =>

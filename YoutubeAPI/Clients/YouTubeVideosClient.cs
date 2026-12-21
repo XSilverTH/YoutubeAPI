@@ -6,7 +6,7 @@ using YoutubeAPI.Models.Videos;
 
 namespace YoutubeAPI.Clients;
 
-/// <summary>Provides video metadata, streams, playback, transcript, comment, and rating operations.</summary>
+/// <summary>Provides video metadata, streams, storyboards, playback, transcript, comment, and rating operations.</summary>
 public interface IVideosClient
 {
     ICommentsClient Comments { get; }
@@ -18,6 +18,10 @@ public interface IVideosClient
     Task<StreamManifest> GetStreamManifestAsync(VideoId videoId, bool enableExperimentalFastStartup, CancellationToken cancellationToken) =>
         GetStreamManifestAsync(videoId, cancellationToken);
     Task<StreamManifest> GetStreamManifestAsync(string videoId, CancellationToken cancellationToken = default);
+    /// <summary>Gets YouTube's seek preview metadata without downloading any image sheets.</summary>
+    Task<StoryboardManifest> GetStoryboardManifestAsync(VideoId videoId, CancellationToken cancellationToken = default);
+    /// <summary>Gets YouTube's seek preview metadata for a video ID or supported URL.</summary>
+    Task<StoryboardManifest> GetStoryboardManifestAsync(string videoId, CancellationToken cancellationToken = default);
     Task<VideoPlaybackProgress?> GetPlaybackProgressAsync(VideoId videoId, CancellationToken cancellationToken = default);
     Task<VideoPlaybackProgress?> GetPlaybackProgressAsync(string videoId, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<TranscriptTrack>> GetTranscriptTracksAsync(VideoId videoId, CancellationToken cancellationToken = default);
@@ -67,6 +71,14 @@ public sealed class YouTubeVideosClient : IVideosClient
         _handler.GetStreamManifestAsync(videoId, enableExperimentalFastStartup, cancellationToken);
     public Task<StreamManifest> GetStreamManifestAsync(string videoId, CancellationToken cancellationToken = default) =>
         GetStreamManifestAsync(VideoId.Parse(videoId), cancellationToken);
+
+    /// <inheritdoc />
+    public Task<StoryboardManifest> GetStoryboardManifestAsync(VideoId videoId, CancellationToken cancellationToken = default) =>
+        _handler.GetStoryboardManifestAsync(videoId, cancellationToken);
+
+    /// <inheritdoc />
+    public Task<StoryboardManifest> GetStoryboardManifestAsync(string videoId, CancellationToken cancellationToken = default) =>
+        GetStoryboardManifestAsync(VideoId.Parse(videoId), cancellationToken);
 
     public Task<VideoPlaybackProgress?> GetPlaybackProgressAsync(VideoId videoId, CancellationToken cancellationToken = default) =>
         _handler.GetPlaybackProgressAsync(videoId, cancellationToken);

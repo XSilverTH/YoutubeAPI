@@ -81,7 +81,8 @@ internal sealed class YouTubeDownloadsClient(YouTubeClient owner, InnerTubeSessi
     {
         owner.ThrowIfDisposed();
         return new DownloadPipeline(session.HttpClient, owner.Videos.GetAsync, owner.Videos.GetStreamManifestAsync,
-            session.Options.TimeProvider, (id, token) => owner.Videos.GetStreamManifestAsync(id, false, token));
+            session.Options.TimeProvider, (id, token) => owner.Videos.GetStreamManifestAsync(id, false, token),
+            owner.Videos.GetStoryboardManifestAsync);
     }
     private async IAsyncEnumerable<VideoId> PlaylistVideos(PlaylistId id, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token = default)
     {
