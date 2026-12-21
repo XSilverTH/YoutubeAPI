@@ -56,6 +56,9 @@ public sealed record Video(
     /// <summary>Gets chapters extracted from YouTube's player bar or macro-markers panel.</summary>
     public IReadOnlyList<VideoChapter> Chapters { get; init; } = [];
 
+    /// <summary>Gets information cards and the end screen reported by the loaded YouTube responses.</summary>
+    public VideoInteractivity Interactivity { get; init; } = VideoInteractivity.Empty;
+
 [JsonIgnore]
     internal ModelState<PlaybackTrackingInfo?> Tracking { get; init; }
 

@@ -40,6 +40,7 @@ namespace YoutubeAPI.Cli.Serialization;
         typeof(JsonStringEnumConverter<DownloadState>),
     ])]
 [JsonSerializable(typeof(Video))]
+[JsonSerializable(typeof(VideoInteractivity))]
 [JsonSerializable(typeof(VideoSummary))]
 [JsonSerializable(typeof(Channel))]
 [JsonSerializable(typeof(ChannelSummary))]

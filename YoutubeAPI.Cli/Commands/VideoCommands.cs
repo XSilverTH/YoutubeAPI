@@ -8,6 +8,7 @@ using YoutubeAPI.Exceptions;
 using YoutubeAPI.Models.Enums;
 using YoutubeAPI.Models.Streams;
 using YoutubeAPI.Models.ValueTypes;
+using YoutubeAPI.Models.Videos;
 using static YoutubeAPI.Cli.Commands.CommandRuntime;
 
 namespace YoutubeAPI.Cli.Commands;
@@ -23,6 +24,7 @@ internal static class VideoCommands
         video.Subcommands.Add(BuildStreams(defs));
         video.Subcommands.Add(StoryboardCommands.Build(defs));
         video.Subcommands.Add(BuildProgress(defs));
+        video.Subcommands.Add(BuildInteractive(defs));
         video.Subcommands.Add(BuildTranscripts(defs));
         video.Subcommands.Add(BuildTranscript(defs));
         video.Subcommands.Add(BuildRating(defs));
@@ -107,6 +109,30 @@ internal static class VideoCommands
         if (string.Equals(stream.QualityLabel, requested, StringComparison.OrdinalIgnoreCase))
             return true;
         return int.TryParse(requested, out var height) && stream.Height == height;
+    }
+
+    private static Command BuildInteractive(OptionDefinitions defs)
+    {
+        var command = new Command("interactive", "Show interactive cards and end-screen metadata for a video.");
+        var videoArg = new Argument<string>("video") { Description = "Video ID or URL." };
+        var save = new Option<string?>("--save") { Description = "Archive interactivity.json in this directory." };
+        var noImages = new Option<bool>("--no-images") { Description = "Omit image downloads when saving." };
+        command.Arguments.Add(videoArg);
+        command.Options.Add(save);
+        command.Options.Add(noImages);
+        SetNetworkAction(command, defs, async (parse, options, ct) =>
+        {
+            var id = VideoId.Parse(parse.GetValue(videoArg)!);
+            using var client = CreateClient(options);
+            var video = await client.Videos.GetAsync(id, ct);
+            if (parse.GetValue(save) is { } directory)
+                await client.Downloads.ArchiveInteractivityAsync(video, directory,
+                    includeImages: !parse.GetValue(noImages), cancellationToken: ct);
+            OutputFormatter.ExecuteSingle(options, video.Interactivity,
+                CliJsonContext.Default.VideoInteractivity, TableFormatter.RenderVideoInteractivity);
+            return 0;
+        });
+        return command;
     }
 
     private static Command BuildProgress(OptionDefinitions defs)
