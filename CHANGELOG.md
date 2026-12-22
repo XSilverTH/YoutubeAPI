@@ -1,3 +1,14 @@
+# Unreleased
+
+- Added video storyboard manifests, timestamp-based seek previews, original sheet downloads, and ZIP archives. Metadata and original sheets do not require ffmpeg; PNG extraction does.
+- Added `ytapi video storyboards` commands and the `ytapi download --storyboards` archive sidecar.
+- Added regional Hype leaderboards, topic charts, and watch-page rank badges. Signed-in sessions can check for and send a free Hype. The CLI exposes these operations under `ytapi hype`.
+
+## Interactive video metadata
+
+- `Video.Interactivity` exposes YouTube information cards, their teasers, and timed end screen elements with typed destinations. Video metadata retrieval does not make additional requests.
+- `ytapi video interactive` displays the metadata as text or JSON. `--save` uses the library's archive API to write a versioned JSON manifest and optional images without fetching linked resources.
+
 # Migration guide: library API redesign
 
 This is an application migration runbook for the resource-centric library API. It documents source-breaking changes and replacement paths; it is not a release announcement. The CLI was adapted only as required and is not redesigned here. No publication or live-service behavior is implied.
@@ -147,6 +158,8 @@ The CLI was adapted only as needed for the library redesign. Its serialized DTO/
 Common ID-taking methods add string ID/URL overloads alongside typed IDs. This includes video get/stream/progress/transcript/rating/rate; channel get/videos/playlists/subscription actions; playlist get/delete/add-video (playlist-item listing is typed-ID); and comment thread/create/translation-by-ID methods listed above. Transcript APIs accept `TranscriptTrackId` or string track IDs. Search accepts a query string as well as `SearchRequest`. `ChannelReference.FromId(ChannelId)` bridges a raw channel ID into the richer reference type.
 
 Paged clients provide explicit `Get...PageAsync` continuation APIs and async-enumerable convenience APIs for multi-page results. Typed continuations expose `Export()` / `Import()` for transfer across client lifetimes; validity is not indefinite. Ordinary search, feeds, channel tabs, owned playlist and playlist-item listing, comments, and video stream/transcript/progress capabilities remain represented in the new routes.
+
+YouTube's Most replayed timeline is available on `Video.ReplayHeatmap` without an extra metadata request. Use `Videos.GetReplayHeatmapAsync` to fetch it on its own. The model preserves source segments and highlights separately from the derived highest-intensity segment. `ytapi video heatmap` supports text, JSON, and timestamp inspection; `ytapi download --write-metadata` archives the timeline in the video metadata sidecar when available.
 
 ## 8. Migration verification checklist
 

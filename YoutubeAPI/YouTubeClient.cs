@@ -71,6 +71,7 @@ public sealed class YouTubeClient : IYouTubeClient
         Search = new YouTubeSearchClient(searchHandler, suggestionsHandler);
         Channels = new YouTubeChannelsClient(channelsHandler, accountHandler);
         Playlists = new YouTubePlaylistsClient(playlistsHandler);
+        Hype = new YouTubeHypeClient(_session);
         Account = new YouTubeAccountClient(accountHandler, feedsHandler);
         Downloads = new YouTubeDownloadsClient(this, _session);
     }
@@ -94,6 +95,9 @@ public sealed class YouTubeClient : IYouTubeClient
     ///     Gets the playlist operations client.
     /// </summary>
     public IPlaylistsClient Playlists { get; }
+
+    /// <summary>Gets the Hype leaderboard and free Hype operations client.</summary>
+    public IHypeClient Hype { get; }
 
     /// <summary>
     ///     Gets the account management operations client.

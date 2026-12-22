@@ -1,0 +1,17 @@
+{
+  "command": { "commandExecutorCommand": { "commands": [
+    { "showEngagementPanelEndpoint": {
+      "panelIdentifier": "hype-buy-flow-panel-id",
+      "engagementPanel": { "engagementPanelSectionListRenderer": { "content": {
+        "hypeBuyFlowViewModel": {
+          "subtitle": { "content": "Synthetic completion" },
+          "footer": { "hypeBuyFlowFooterViewModel": { "belowButtonText": { "content": "Synthetic allowance" } } }
+        }
+      } } }
+    } },
+    { "engagementType": "ENGAGEMENT_TYPE_VIDEO_HYPE", "ids": [ { "videoHypeId": { "hypeType": "HYPE_TYPE_FREE" } } ] }
+  ] } },
+  "frameworkUpdates": { "entityBatchUpdate": { "mutations": [
+    { "payload": { "hypePointsEntity": { "id": "synthetic-entity" } } }
+  ] } }
+}

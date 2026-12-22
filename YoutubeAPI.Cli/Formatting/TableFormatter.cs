@@ -5,6 +5,7 @@ using YoutubeAPI.Models.Account;
 using YoutubeAPI.Models.Channels;
 using YoutubeAPI.Models.Comments;
 using YoutubeAPI.Models.Feeds;
+using YoutubeAPI.Models.Hype;
 using YoutubeAPI.Models.Playlists;
 using YoutubeAPI.Models.Search;
 using YoutubeAPI.Models.Streams;
@@ -290,6 +291,42 @@ public static class TableFormatter
         RenderContinuation(next, writer);
     }
 
+    public static void RenderHypeShelves(IReadOnlyList<HypeShelfOutput> shelves, TextWriter writer)
+    {
+        foreach (var shelf in shelves)
+        {
+            writer.WriteLine($"{shelf.Number}. {Safe(shelf.Title)}{(shelf.HasChart ? " (chart available)" : "")}");
+            foreach (var entry in shelf.PreviewEntries)
+                writer.WriteLine($"   {Safe(entry.Badge?.Label ?? "-")}  {Safe(entry.Title)} — {Safe(entry.ChannelName ?? "-")}");
+        }
+    }
+
+    public static void RenderHypeChart(IReadOnlyList<HypeChartEntry> entries, TextWriter writer)
+    {
+        var rows = entries.Select(entry => (IReadOnlyList<string>)
+        [
+            entry.Badge?.Label ?? "-", entry.VideoId.Value, Safe(entry.Title), Safe(entry.ChannelName ?? "-"),
+            entry.Duration?.ToString() ?? "-"
+        ]).ToList();
+        RenderTable(["Hype", "Video ID", "Title", "Channel", "Duration"], rows, writer);
+    }
+
+    public static void RenderHypeAvailability(HypeAvailabilityOutput result, TextWriter writer) =>
+        writer.WriteLine($"Free Hype for {result.VideoId.Value}: {(result.Available ? "available" : "unavailable")}.");
+
+    public static void RenderHypeFree(HypeFreeOutput result, TextWriter writer)
+    {
+        var status = result.Status switch
+        {
+            YoutubeAPI.Models.Hype.FreeHypeStatus.Confirmed => "confirmed",
+            YoutubeAPI.Models.Hype.FreeHypeStatus.Unavailable => "unavailable",
+            _ => "indeterminate (the submission may have completed; no retry was made)"
+        };
+        writer.WriteLine($"Free Hype for {result.VideoId.Value}: {status}.");
+        if (result.ConfirmationText is not null) writer.WriteLine(Safe(result.ConfirmationText));
+        if (result.RemainingAllowanceText is not null) writer.WriteLine($"Remaining allowance: {Safe(result.RemainingAllowanceText)}");
+    }
+
     public static void RenderVideoSummary(Video video, TextWriter writer)
     {
         writer.WriteLine($"ID:           {Safe(video.Id.Value)}");
@@ -298,10 +335,12 @@ public static class TableFormatter
         writer.WriteLine($"Duration:     {FormatDuration(video.Duration)}");
         writer.WriteLine($"Upload Date:  {video.UploadDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "-"}");
         writer.WriteLine($"Live State:   {Safe(video.LiveState.ToString())}");
+        if (video.HypeBadge is { } hypeBadge) writer.WriteLine($"Hype:         {Safe(hypeBadge.Label)}");
         writer.WriteLine($"Views:        {video.Statistics.ViewCount?.ToString(CultureInfo.InvariantCulture) ?? "-"}");
         writer.WriteLine($"Likes:        {video.Statistics.LikeCount?.ToString(CultureInfo.InvariantCulture) ?? "-"}");
         writer.WriteLine($"Comments:     {video.Statistics.CommentCount?.ToString(CultureInfo.InvariantCulture) ?? "-"}");
         writer.WriteLine($"Keywords:     {(video.Keywords.Count > 0 ? string.Join(", ", video.Keywords.Select(Safe)) : "-")}");
+        writer.WriteLine($"Interactive:  {(video.Interactivity.Cards?.Items.Count ?? 0)} cards, {(video.Interactivity.EndScreen?.Elements.Count ?? 0)} end-screen elements");
     }
 
     public static void RenderVideo(Video video, TextWriter writer)
@@ -311,6 +350,60 @@ public static class TableFormatter
         writer.WriteLine("Description:");
         writer.WriteLine(SanitizeText(video.Description));
     }
+
+    public static void RenderVideoInteractivity(VideoInteractivity interactivity, TextWriter writer)
+    {
+        var cards = interactivity.Cards;
+        writer.WriteLine($"Cards:        {cards?.Items.Count ?? 0}");
+        if (cards is not null)
+        {
+            foreach (var card in cards.Items)
+            {
+                writer.WriteLine();
+                writer.WriteLine($"Card:         {Safe(card.Title ?? card.Teaser?.Text ?? card.Id)}");
+                if (card.Title is not null && card.Teaser?.Text is { } prompt) writer.WriteLine($"Teaser:       {Safe(prompt)}");
+                if (card.Message is not null) writer.WriteLine($"Message:      {Safe(card.Message)}");
+                if (card.Description is not null) writer.WriteLine($"Description:  {Safe(card.Description)}");
+                if (card.Destination is not null) writer.WriteLine($"Destination:  {Safe(DescribeDestination(card.Destination))}");
+                foreach (var cue in card.Cues)
+                {
+                    writer.WriteLine($"Active cue:   {DescribeWindow(cue.Availability)}");
+                    if (cue.TeaserDuration is { } teaser) writer.WriteLine($"Teaser lasts: {teaser}");
+                }
+            }
+        }
+
+        if (interactivity.EndScreen is { } endScreen)
+        {
+            writer.WriteLine();
+            writer.WriteLine("End screen:");
+            writer.WriteLine($"Window:       {DescribeWindow(endScreen.Window)}");
+            foreach (var element in endScreen.Elements)
+            {
+                var label = element.IsSubscribe == true ? "Subscribe" : element.Kind.ToString();
+                writer.WriteLine($"  {label}: {Safe(element.Title ?? element.Id)}");
+                writer.WriteLine($"  Visible:     {DescribeWindow(element.Window)}");
+                if (element.Destination is not null) writer.WriteLine($"  Destination: {Safe(DescribeDestination(element.Destination))}");
+                var layout = element.Layout;
+                if (layout.Left is not null || layout.Top is not null || layout.Width is not null || layout.Height is not null)
+                    writer.WriteLine(FormattableString.Invariant($"  Layout:      left={layout.Left:P1} top={layout.Top:P1} width={layout.Width:P1} height={layout.Height:P1} aspect={layout.AspectRatio}"));
+            }
+        }
+        else writer.WriteLine("End screen:   none reported");
+    }
+
+    private static string DescribeWindow(PlaybackWindow window) => $"{window.Start?.ToString() ?? "?"} – {window.End?.ToString() ?? "?"}";
+
+    private static string DescribeDestination(InteractiveDestination destination) => destination switch
+    {
+        VideoDestination video => $"Video {video.Id}",
+        PlaylistDestination playlist => $"Playlist {playlist.Id}",
+        ChannelDestination channel => $"Channel {channel.Id}",
+        ExternalLinkDestination link => link.TargetUrl.AbsoluteUri,
+        RecommendedVideoDestination recommendation => $"{(recommendation.Selection == VideoRecommendationKind.BestForViewer ? "Best for viewer" : "Most recent upload")}{(recommendation.SelectedVideoId is { } selected ? $": {selected}" : "")}",
+        VideoCorrectionsDestination => "Video corrections",
+        _ => destination.Url?.ToString() ?? "Unsupported destination"
+    };
 
     public static void RenderChannelSummary(Channel channel, TextWriter writer)
     {

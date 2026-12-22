@@ -67,6 +67,18 @@ internal sealed partial class InnerTubeSession : IDisposable
         KeepAlivePingTimeout = TimeSpan.FromSeconds(5)
     };
 
+    private static readonly HttpClient HypeMutationHttpClient = new(new SocketsHttpHandler
+    {
+        UseCookies = false,
+        AutomaticDecompression = DecompressionMethods.All,
+        AllowAutoRedirect = false,
+        ConnectTimeout = TimeSpan.FromSeconds(10),
+        PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+        PooledConnectionIdleTimeout = TimeSpan.FromSeconds(90),
+        MaxConnectionsPerServer = 16,
+        EnableMultipleHttp2Connections = true
+    }, disposeHandler: false) { Timeout = TimeSpan.FromSeconds(30) };
+
     private static readonly SingleflightTtlCache<BootstrapCacheKey, BootstrapInfo> SharedBootstrapCache =
         CreateBootstrapCache();
 
@@ -557,6 +569,66 @@ internal sealed partial class InnerTubeSession : IDisposable
             cancellationToken);
     }
 
+    internal void InvalidateVideoPlayerCache(VideoId videoId) =>
+        _videoEndpointCache.Invalidate($"player:{videoId.Value}");
+
+    internal async Task<JsonDocument?> GetWatchPlayerDocumentAsync(VideoId videoId, CancellationToken cancellationToken)
+    {
+        ThrowIfDisposed();
+        using var request = new HttpRequestMessage(HttpMethod.Get,
+            $"{BaseYouTubeUrl}/watch?v={videoId.Value}&hl={Uri.EscapeDataString(Options.Language)}");
+        request.Headers.TryAddWithoutValidation("User-Agent", DefaultUserAgent);
+        request.Headers.TryAddWithoutValidation("Accept-Language", _acceptLanguageHeader);
+        request.Headers.TryAddWithoutValidation("Cookie", BuildCookieHeader(request.RequestUri!));
+
+        try
+        {
+            using var response = await HttpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+                .ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode) return null;
+            var html = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            return ParseWatchPlayerDocument(html);
+        }
+        catch (HttpRequestException)
+        {
+            return null;
+        }
+    }
+
+    [GeneratedRegex(@"\bytInitialPlayerResponse\s*=\s*(\{)", RegexOptions.CultureInvariant)]
+    private static partial Regex InitialPlayerResponseRegex();
+
+    private static JsonDocument? ParseWatchPlayerDocument(string html)
+    {
+        var match = InitialPlayerResponseRegex().Match(html);
+        if (!match.Success) return null;
+
+        var start = match.Groups[1].Index;
+        var quoted = false;
+        var depth = 0;
+        for (var i = start; i < html.Length; i++)
+        {
+            var ch = html[i];
+            if (ch == '"') quoted = !quoted;
+            else if (quoted && ch == '\\') i++;
+            else if (!quoted && ch == '{') depth++;
+            else if (!quoted && ch == '}' && --depth == 0)
+            {
+                try { return JsonDocument.Parse(html.AsMemory(start, i - start + 1)); }
+                catch (JsonException ex) { throw new YouTubeProtocolException("The watch page player response was malformed.", ex); }
+            }
+        }
+        throw new YouTubeProtocolException("The watch page player response was incomplete.");
+    }
+
+    public Task<JsonDocument> GetFreshVideoNextDocumentAsync(VideoId videoId, CancellationToken cancellationToken)
+    {
+        return PostInnerTubeAsync(
+            "next",
+            writer => writer.WriteString("videoId", videoId.Value),
+            cancellationToken: cancellationToken);
+    }
+
     public Task<JsonDocument> GetCachedVideoNextDocumentAsync(VideoId videoId, CancellationToken cancellationToken)
     {
         return PostInnerTubeCachedDocumentAsync(
@@ -980,7 +1052,11 @@ internal sealed partial class InnerTubeSession : IDisposable
         InnerTubeClientContext? clientContext,
         Action<string>? captureResponseDiagnostics,
         Func<HttpResponseMessage, CancellationToken, Task<TResult>> handleResponse,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? clickTrackingParams = null,
+        bool gzip = false,
+        bool forbidRedirects = false,
+        Action? onDispatch = null)
     {
         var bootstrap = await GetBootstrapInfoAsync(cancellationToken).ConfigureAwait(false);
         var url = $"{InnerTubeApiBase}{endpoint}?key={bootstrap.ApiKey}&prettyPrint=false";
@@ -993,15 +1069,28 @@ internal sealed partial class InnerTubeSession : IDisposable
             {
                 writer.WriteStartObject();
                 writer.WritePropertyName("context");
-                WriteContextObject(writer, bootstrap, clientContext);
+                WriteContextObject(writer, bootstrap, clientContext, clickTrackingParams);
                 writePayload(writer);
                 writer.WriteEndObject();
                 writer.Flush();
             }
 
+            HttpContent content;
+            if (gzip)
+            {
+                using var compressed = new MemoryStream();
+                using (var gzipStream = new System.IO.Compression.GZipStream(compressed, System.IO.Compression.CompressionLevel.Optimal, leaveOpen: true))
+                    gzipStream.Write(bufferWriter.WrittenSpan);
+                content = new ReadOnlyMemoryContent(compressed.GetBuffer().AsMemory(0, (int)compressed.Length));
+                content.Headers.ContentEncoding.Add("gzip");
+            }
+            else
+            {
+                content = new ReadOnlyMemoryContent(bufferWriter.WrittenMemory);
+            }
+            content.Headers.ContentType = new MediaTypeHeaderValue("application/json") { CharSet = "utf-8" };
             request = CreateRequest(HttpMethod.Post, url);
-            request.Content = new ReadOnlyMemoryContent(bufferWriter.WrittenMemory);
-            request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json") { CharSet = "utf-8" };
+            request.Content = content;
 
             ApplyHeaders(request, bootstrap, clientContext);
             var requestDiagnostics = captureResponseDiagnostics == null
@@ -1011,7 +1100,13 @@ internal sealed partial class InnerTubeSession : IDisposable
             HttpResponseMessage response;
             try
             {
-                response = await HttpClient
+                var transport = forbidRedirects && _ownsHttpClient ? HypeMutationHttpClient : HttpClient;
+                if (onDispatch is not null)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    onDispatch();
+                }
+                response = await transport
                     .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
                     .ConfigureAwait(false);
             }
@@ -1065,6 +1160,8 @@ internal sealed partial class InnerTubeSession : IDisposable
         finally
         {
             request?.Dispose();
+            if (clickTrackingParams is not null)
+                bufferWriter.Clear();
             ReturnBufferWriter(bufferWriter);
         }
     }
@@ -1189,7 +1286,7 @@ internal sealed partial class InnerTubeSession : IDisposable
         return $"SAPISIDHASH {unixSeconds}_{hashHex}";
     }
 
-    private void WriteContextObject(Utf8JsonWriter writer, BootstrapInfo bootstrap, InnerTubeClientContext? clientContext = null)
+    private void WriteContextObject(Utf8JsonWriter writer, BootstrapInfo bootstrap, InnerTubeClientContext? clientContext = null, string? clickTrackingParams = null)
     {
         var ctx = clientContext ?? InnerTubeClientContext.Web;
         var clientVersion = ctx.ClientName == "WEB" ? bootstrap.ClientVersion : ctx.ClientVersion;
@@ -1227,6 +1324,13 @@ internal sealed partial class InnerTubeSession : IDisposable
 
         writer.WriteEndObject(); // client
 
+        if (clickTrackingParams is not null)
+        {
+            writer.WriteStartObject("clickTracking");
+            writer.WriteString("clickTrackingParams", clickTrackingParams);
+            writer.WriteEndObject();
+        }
+
         writer.WriteStartObject("user");
         writer.WriteBoolean("lockedSafetyMode", false);
         writer.WriteEndObject();
@@ -1236,6 +1340,8 @@ internal sealed partial class InnerTubeSession : IDisposable
 
     private void CheckResponseAlerts(JsonElement root, string endpoint)
     {
+        if (root.ValueKind != JsonValueKind.Object)
+            throw new YouTubeProtocolException($"Expected an object in the response from YouTube endpoint '{endpoint}'.");
         if (!root.TryGetProperty("alerts", out var alerts) || alerts.ValueKind != JsonValueKind.Array) return;
         foreach (var alert in alerts.EnumerateArray())
             if (alert.TryGetProperty("alertRenderer", out var alertRenderer))

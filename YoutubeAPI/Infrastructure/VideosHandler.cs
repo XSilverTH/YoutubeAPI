@@ -16,6 +16,44 @@ namespace YoutubeAPI.Infrastructure;
 
 internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTubeVideosHandler
 {
+    private StoryboardAssets? _storyboardAssets;
+
+    public async Task<StoryboardManifest> GetStoryboardManifestAsync(VideoId videoId, CancellationToken cancellationToken)
+    {
+        using var document = await session.GetCachedVideoPlayerDocumentAsync(videoId, cancellationToken).ConfigureAwait(false);
+        var assets = LazyInitializer.EnsureInitialized(ref _storyboardAssets, () => new StoryboardAssets(session));
+        var root = document.RootElement;
+        var manifest = StoryboardParser.Parse(videoId, root, assets);
+        if (manifest.Levels.Count > 0 || manifest.Live is not null)
+            return manifest;
+
+        var playability = root.GetPropertyOrDefault("playabilityStatus");
+        var status = playability.GetPropertyOrDefault("status");
+        var code = status.ValueKind == JsonValueKind.String ? status.GetString() : null;
+        var message = playability.GetPropertyOrDefault("reason");
+        var reason = message.ValueKind == JsonValueKind.String
+            ? InnerTubeSession.Sanitize(message.GetString() ?? code ?? "") : code;
+        if (code == "LOGIN_REQUIRED")
+        {
+            if (session.Options.Authentication is not null)
+                throw new AuthenticationExpiredException(reason ?? "This video requires login.");
+            throw new AuthenticationRequiredException(reason ?? "This video requires login.");
+        }
+
+        // Some player responses omit storyboards that are present in the initial watch page response.
+        using var watch = await session.GetWatchPlayerDocumentAsync(videoId, cancellationToken).ConfigureAwait(false);
+        if (watch is not null)
+        {
+            var watchManifest = StoryboardParser.Parse(videoId, watch.RootElement, assets);
+            if (watchManifest.Levels.Count > 0 || watchManifest.Live is not null)
+                return watchManifest;
+        }
+
+        if (code is not (null or "OK"))
+            throw new ResourceUnavailableException($"Video '{videoId}' is unavailable: {reason}");
+        return manifest;
+    }
+
     [GeneratedRegex("\"captionTracks\"\\s*:\\s*(\\[[^\\]]+\\])")]
     private static partial Regex CaptionTracksRegex();
     public async Task<Video> GetAsync(VideoId videoId, CancellationToken cancellationToken)
@@ -23,7 +61,7 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
         try
         {
             var playerTask = FetchPlayerDataAsync(videoId, cancellationToken);
-            var nextTask = FetchNextAsync(videoId, cancellationToken);
+            var nextTask = FetchNextAsync(videoId, cancellationToken, includeReplayHeatmap: true);
 
             await Task.WhenAll(playerTask, nextTask).ConfigureAwait(false);
 
@@ -136,6 +174,10 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
                 PlaybackProgress = nextData?.PlaybackProgress,
                 StructuredMetadata = structuredMetadata,
                 Chapters = nextData?.Chapters ?? [],
+                Interactivity = VideoInteractivityParser.Merge(playerData?.Interactivity, nextData?.Interactivity),
+                ReplayHeatmap = nextData?.ReplayHeatmap,
+                HypeBadge = nextData?.HypeBadge,
+                HasReplayHeatmapResult = new(nextData is not null),
                 Tracking = new(playerData?.PlaybackTracking)
             };
 
@@ -154,6 +196,20 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
             throw new YouTubeRequestException(
                 $"Failed to load video '{videoId}': {InnerTubeSession.Sanitize(ex.Message)}", "video.get", null, ex);
         }
+    }
+
+    public async Task<VideoReplayHeatmap?> GetReplayHeatmapAsync(VideoId videoId, CancellationToken cancellationToken)
+    {
+        using var doc = await session.GetCachedVideoNextDocumentAsync(videoId, cancellationToken).ConfigureAwait(false);
+        return ReadReplayHeatmap(doc.RootElement, videoId);
+    }
+
+    private static VideoReplayHeatmap? ReadReplayHeatmap(JsonElement root, VideoId videoId)
+    {
+        if (root.ValueKind != JsonValueKind.Object || root.TryGetProperty("error", out _))
+            throw new YouTubeProtocolException($"Unexpected watch response for video '{videoId}'.");
+
+        return ReplayHeatmapParser.Parse(root, videoId);
     }
 
     public async Task<StreamManifest> GetStreamManifestAsync(
@@ -349,14 +405,18 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
         return playerDoc == null ? null : ParsePlayerResponse(playerDoc.RootElement);
     }
 
-    private async Task<NextVideoData?> FetchNextAsync(VideoId videoId, CancellationToken cancellationToken)
+    private async Task<NextVideoData?> FetchNextAsync(
+        VideoId videoId, CancellationToken cancellationToken, bool includeReplayHeatmap = false)
     {
         try
         {
             using var doc = await session.GetCachedVideoNextDocumentAsync(videoId, cancellationToken)
                 .ConfigureAwait(false);
 
-            return ParseNextResponse(doc.RootElement);
+            var data = ParseNextResponse(doc.RootElement);
+            if (includeReplayHeatmap)
+                data.ReplayHeatmap = ReadReplayHeatmap(doc.RootElement, videoId);
+            return data;
         }
         catch (OperationCanceledException)
         {
@@ -368,21 +428,37 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
         }
     }
 
+    internal static YoutubeAPI.Models.Hype.HypeBadge? ParseHypeBadge(JsonElement primary)
+    {
+        var link = primary.GetPropertyOrDefault("superTitleLink");
+        var runs = link.GetPropertyOrDefault("runs");
+        if (runs.ValueKind != JsonValueKind.Array) return null;
+        foreach (var run in runs.EnumerateArray())
+            if (IsHypeLink(run) && HypeBadgeParser.ParseLabel(run.GetText("text")) is { } badge)
+                return badge;
+        return null;
+    }
+
+    private static bool IsHypeLink(JsonElement run) =>
+        run.GetPropertyOrDefault("navigationEndpoint").GetPropertyOrDefault("commandMetadata")
+            .GetPropertyOrDefault("webCommandMetadata").GetText("url") == "/feed/hype";
+
     private static NextVideoData ParseNextResponse(JsonElement root)
     {
-        var progressFromOverlays = InnerTubeElement.ParsePlaybackProgress(
-            root.GetPropertyOrDefault("playerOverlays"));
+        var overlays = root.GetPropertyOrDefault("playerOverlays");
+        var progressFromOverlays = InnerTubeElement.ParsePlaybackProgress(overlays);
         var progressFromEndpoint = InnerTubeElement.ParsePlaybackProgress(
             root.GetPropertyOrDefault("currentVideoEndpoint"));
         var currentEndpoint = root.GetPropertyOrDefault("currentVideoEndpoint");
         var isShort = IsShortEndpoint(currentEndpoint) ||
                       root.TryGetProperty("reelWatchEndpoint", out _) ||
-                      root.GetPropertyOrDefault("playerOverlays").TryGetProperty("reelPlayerOverlayRenderer", out _) ||
-                      root.GetPropertyOrDefault("playerOverlays").TryGetProperty("reelPlayerHeaderRenderer", out _);
+                      overlays.GetPropertyOrDefault("reelPlayerOverlayRenderer").ValueKind == JsonValueKind.Object ||
+                      overlays.GetPropertyOrDefault("reelPlayerHeaderRenderer").ValueKind == JsonValueKind.Object;
         var data = new NextVideoData
         {
             PlaybackProgress = MergePlaybackProgress(progressFromOverlays, progressFromEndpoint),
-            IsShort = isShort
+            IsShort = isShort,
+            Interactivity = VideoInteractivityParser.Parse(root, watchNext: true)
         };
 
         if (root.TryGetProperty("contents", out var contents) &&
@@ -396,6 +472,7 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
                 if (item.TryGetProperty("videoPrimaryInfoRenderer", out var primary))
                 {
                     data.Title = primary.GetText("title");
+                    data.HypeBadge = ParseHypeBadge(primary);
                     var viewText = primary.GetText("viewCount");
                     data.ViewCount = InnerTubeElement.ParseCount(viewText);
                     var relDate = primary.GetText("dateText");
@@ -747,6 +824,9 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
         public List<VideoAttributeItem> Games { get; } = [];
         public List<VideoAttributeItem> Music { get; } = [];
         public List<VideoChapter> Chapters { get; } = [];
+        public VideoInteractivity? Interactivity { get; init; }
+        public VideoReplayHeatmap? ReplayHeatmap { get; set; }
+        public YoutubeAPI.Models.Hype.HypeBadge? HypeBadge { get; set; }
     }
 
     private static void ParseSuperTitleHashtags(JsonElement primary, List<string> hashtags)
@@ -758,8 +838,10 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
 
         foreach (var run in runs.EnumerateArray())
         {
-            var text = run.TryGetProperty("text", out var t) ? t.GetString()?.Trim() : null;
-            if (string.IsNullOrWhiteSpace(text) || !text.StartsWith('#'))
+            var text = run.GetPropertyOrDefault("text") is { ValueKind: JsonValueKind.String } value
+                ? value.GetString()?.Trim()
+                : null;
+            if (string.IsNullOrWhiteSpace(text) || !text.StartsWith('#') || IsHypeLink(run))
                 continue;
             var tag = text.TrimStart('#').Trim();
             if (!string.IsNullOrWhiteSpace(tag) &&
@@ -835,7 +917,8 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
 
         foreach (var entry in markersMap.EnumerateArray())
         {
-            var key = entry.TryGetProperty("key", out var keyEl) ? keyEl.GetString() : null;
+            var keyElement = entry.GetPropertyOrDefault("key");
+            var key = keyElement.ValueKind == JsonValueKind.String ? keyElement.GetString() : null;
             var isDescription = string.Equals(key, "DESCRIPTION_CHAPTERS", StringComparison.Ordinal) ||
                                 string.Equals(key, "CHAPTERS", StringComparison.Ordinal);
             var isAuto = string.Equals(key, "AUTO_CHAPTERS", StringComparison.Ordinal);
@@ -1199,7 +1282,7 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
 
     private static PlayerVideoData ParsePlayerResponse(JsonElement root)
     {
-        var data = new PlayerVideoData();
+        var data = new PlayerVideoData { Interactivity = VideoInteractivityParser.Parse(root) };
 
         if (root.TryGetProperty("playabilityStatus", out var playability))
         {
@@ -1430,6 +1513,7 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
         public string? PlayabilityStatus { get; set; }
         public string? PlayabilityReason { get; set; }
         public PlaybackTrackingInfo? PlaybackTracking { get; set; }
+        public VideoInteractivity? Interactivity { get; init; }
         public string? Category { get; set; }
         public bool? IsFamilySafe { get; set; }
         public bool? IsUnlisted { get; set; }

@@ -36,6 +36,12 @@ internal static class ModelBinding
                 video.Owner = new ModelState<YouTubeClient?>(owner);
                 Attach(owner, video.Channel);
                 foreach (var ch in video.Channels) Attach(owner, ch);
+                if (video.Interactivity.Cards is { } cards)
+                    foreach (var card in cards.Items)
+                        if (card.Destination is { } destination) destination.Owner = new(owner);
+                if (video.Interactivity.EndScreen is { } screen)
+                    foreach (var element in screen.Elements)
+                        if (element.Destination is { } destination) destination.Owner = new(owner);
                 break;
             case VideoSummary summary:
                 summary.Owner = new ModelState<YouTubeClient?>(owner);

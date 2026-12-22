@@ -1,5 +1,7 @@
 using System.Net;
 using YoutubeAPI.Downloads;
+using YoutubeAPI.Infrastructure;
+using System.Text.Json;
 using YoutubeAPI.Models.Channels;
 using YoutubeAPI.Models.Common;
 using YoutubeAPI.Models.Enums;
@@ -49,6 +51,50 @@ public sealed class DownloadPipelineTests
             Assert.NotEqual(second.Path, third.Path);
             Assert.NotEqual(first.Path, third.Path);
             Assert.Empty(first.Sidecars);
+            Assert.Empty(Directory.GetFiles(directory, "*.part*"));
+        }
+        finally { Directory.Delete(directory, true); }
+    }
+
+    [Fact]
+    public async Task WritesCompleteVideoMetadataSidecarWhenRequested()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "youtubeapi-download-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var id = VideoId.Parse("abcdefghijk");
+            var stream = new MuxedStreamInfo(18, "https://media.test/video", "mp4", "video/mp4", 4, 4, "avc1,mp4a",
+                640, 360, 30, "360p", "avc1", "mp4a.40.2", 44100, 2, "AUDIO_QUALITY_LOW");
+            var manifest = new StreamManifest([stream], [], [], []);
+            var video = new Video(id, "safe title", new ChannelSummary(ChannelId.Parse("UCabcdefghijabcdefghijab"), "channel", null,
+                new Uri("https://youtube.test/channel"), [], false, null), TimeSpan.FromSeconds(1), new Uri("https://youtube.test/watch?v=abcdefghijk"),
+                [], null, null, false, new VideoStatistics(null, null, null), "", [], null, LiveBroadcastState.None)
+            {
+                ReplayHeatmap = new VideoReplayHeatmap(id,
+                    [new VideoReplaySegment(TimeSpan.Zero, TimeSpan.FromSeconds(1), 0.75)],
+                    [new VideoReplayHighlight(TimeSpan.FromMilliseconds(250), Label: "Most replayed")])
+            };
+            using var client = new HttpClient(new FakeHandler(new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously),
+                Task.CompletedTask));
+            var pipeline = new DownloadPipeline(client, (_, _) => Task.FromResult(video), (_, _) => Task.FromResult(manifest), TimeProvider.System);
+            var result = await Run(pipeline, id, new DownloadOptions
+            {
+                OutputTemplate = Path.Combine(directory, "%(id)s.%(ext)s"),
+                PreferMuxed = true,
+                WriteMetadata = true
+            });
+            var sidecar = result.Path + ".info.json";
+            Assert.Contains(sidecar, result.Sidecars);
+            using var document = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(sidecar));
+            var root = document.RootElement;
+            Assert.Equal("safe title", root.GetProperty("title").GetString());
+            var heatmap = root.GetProperty("replayHeatmap");
+            Assert.Equal(0.75, heatmap.GetProperty("segments")[0].GetProperty("normalizedIntensity").GetDouble());
+            Assert.Equal("Most replayed", heatmap.GetProperty("highlights")[0].GetProperty("label").GetString());
+            var restored = System.Text.Json.JsonSerializer.Deserialize<VideoReplayHeatmap>(
+                heatmap, System.Text.Json.JsonSerializerOptions.Web);
+            Assert.Equal(id, restored!.VideoId);
             Assert.Empty(Directory.GetFiles(directory, "*.part*"));
         }
         finally { Directory.Delete(directory, true); }
@@ -162,6 +208,83 @@ public sealed class DownloadPipelineTests
 
 
     [Fact]
+    public async Task OptedInStoryboardDownloadPublishesArchiveWhenLevelsExist()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "youtubeapi-storyboards-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var id = VideoId.Parse("abcdefghijk");
+            var stream = new MuxedStreamInfo(18, "https://media.test/video", "mp4", "video/mp4", 4, 4, "avc1,mp4a",
+                640, 360, 30, "360p", "avc1", "mp4a.40.2", 44100, 2, "AUDIO_QUALITY_LOW");
+            var manifest = new StreamManifest([stream], [], [], []);
+            var video = new Video(id, "safe title", new ChannelSummary(ChannelId.Parse("UCabcdefghijabcdefghijab"), "channel", null,
+                new Uri("https://youtube.test/channel"), [], false, null), TimeSpan.FromSeconds(1), new Uri("https://youtube.test/watch?v=abcdefghijk"),
+                [], null, null, false, new VideoStatistics(null, null, null), "", [], null, LiveBroadcastState.None);
+            using var sheetClient = new HttpClient(new StoryboardSheetHandler());
+            using var session = new InnerTubeSession(httpClient: sheetClient);
+            using var json = JsonDocument.Parse("""{"storyboards":{"playerStoryboardSpecRenderer":{"spec":"https://i.ytimg.com/sb/$L/storyboard3.jpg|10#10#1#1#1#1000#name#sig"}}}""");
+            var storyboard = StoryboardParser.Parse(id, json.RootElement, new StoryboardAssets(session));
+            using var client = new HttpClient(new FakeMediaHandler());
+            var pipeline = new DownloadPipeline(client, (_, _) => Task.FromResult(video), (_, _) => Task.FromResult(manifest),
+                TimeProvider.System, storyboardManifestResolver: (_, _) => Task.FromResult(storyboard));
+            var options = new DownloadOptions
+            {
+                OutputTemplate = Path.Combine(directory, "%(id)s.%(ext)s"),
+                PreferMuxed = true,
+                WriteStoryboards = true
+            };
+
+            var result = await Run(pipeline, id, options);
+
+            var archive = Assert.Single(result.Sidecars);
+            Assert.EndsWith(".storyboards.zip", archive, StringComparison.Ordinal);
+            Assert.True(File.Exists(archive));
+            Assert.True(new FileInfo(archive).Length > 0);
+        }
+        finally { Directory.Delete(directory, true); }
+    }
+
+    [Fact]
+    public async Task OptedInStoryboardDownloadSkipsManifestWithoutLevels()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "youtubeapi-storyboards-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var id = VideoId.Parse("abcdefghijk");
+            var stream = new MuxedStreamInfo(18, "https://media.test/video", "mp4", "video/mp4", 4, 4, "avc1,mp4a",
+                640, 360, 30, "360p", "avc1", "mp4a.40.2", 44100, 2, "AUDIO_QUALITY_LOW");
+            var manifest = new StreamManifest([stream], [], [], []);
+            var video = new Video(id, "safe title", new ChannelSummary(ChannelId.Parse("UCabcdefghijabcdefghijab"), "channel", null,
+                new Uri("https://youtube.test/channel"), [], false, null), TimeSpan.FromSeconds(1), new Uri("https://youtube.test/watch?v=abcdefghijk"),
+                [], null, null, false, new VideoStatistics(null, null, null), "", [], null, LiveBroadcastState.None);
+            var storyboardCalls = 0;
+            using var client = new HttpClient(new FakeMediaHandler());
+            var emptyStoryboards = new StoryboardManifest(id, TimeSpan.FromSeconds(1), [], null, null!);
+            var pipeline = new DownloadPipeline(client, (_, _) => Task.FromResult(video), (_, _) => Task.FromResult(manifest),
+                TimeProvider.System, storyboardManifestResolver: (_, _) =>
+                {
+                    storyboardCalls++;
+                    return Task.FromResult(emptyStoryboards);
+                });
+            var options = new DownloadOptions
+            {
+                OutputTemplate = Path.Combine(directory, "%(id)s.%(ext)s"),
+                PreferMuxed = true,
+                WriteStoryboards = true
+            };
+
+            var result = await Run(pipeline, id, options);
+
+            Assert.Equal(1, storyboardCalls);
+            Assert.Empty(result.Sidecars);
+            Assert.Empty(Directory.GetFiles(directory, "*.storyboards.zip"));
+        }
+        finally { Directory.Delete(directory, true); }
+    }
+
+    [Fact]
     public void OutputTemplateDoesNotAllowTitleTraversal()
     {
         var root = Path.Combine(Path.GetTempPath(), "youtubeapi-download-" + Guid.NewGuid().ToString("N"));
@@ -174,6 +297,18 @@ public sealed class DownloadPipelineTests
         var job = new DownloadJob(id, (current, token) => pipeline.RunAsync(current, options, token));
         await job.StartAsync();
         return await job.Completion;
+    }
+
+    private sealed class StoryboardSheetHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([9, 8, 7]) });
+    }
+
+    private sealed class FakeMediaHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([1, 2, 3, 4]) });
     }
 
     private sealed class FakeHandler(TaskCompletionSource locked, Task release) : HttpMessageHandler

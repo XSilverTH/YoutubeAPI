@@ -2,6 +2,7 @@ using YoutubeAPI.Downloads;
 using YoutubeAPI.Infrastructure;
 using YoutubeAPI.Models.Playlists;
 using YoutubeAPI.Models.ValueTypes;
+using YoutubeAPI.Models.Videos;
 
 namespace YoutubeAPI;
 
@@ -16,6 +17,11 @@ public interface IDownloadsClient
     DownloadBatch CreateBatch(IEnumerable<DownloadSource> sources, DownloadOptions? options = null, DownloadBatchOptions? batchOptions = null);
     DownloadBatch CreatePlaylist(PlaylistId playlistId, DownloadOptions? options = null, DownloadBatchOptions? batchOptions = null);
     DownloadBatch CreatePlaylist(string playlistId, DownloadOptions? options = null, DownloadBatchOptions? batchOptions = null);
+    /// <summary>Saves the loaded interactive metadata and, optionally, its images. Does not fetch linked resources or replace an existing archive.</summary>
+    Task<VideoInteractiveArchive> ArchiveInteractivityAsync(Video video, string directory, bool includeImages = true, CancellationToken cancellationToken = default);
+
+    /// <summary>Downloads an HTTP(S) image to the specified file without overwriting an existing file.</summary>
+    Task<string> DownloadThumbnailAsync(Uri url, string path, CancellationToken cancellationToken = default);
     Task<DownloadResult> DownloadAsync(VideoId videoId, DownloadOptions? options = null, CancellationToken cancellationToken = default);
     Task<DownloadResult> DownloadAsync(string videoId, DownloadOptions? options = null, CancellationToken cancellationToken = default);
     Task<DownloadBatchResult> DownloadBatchAsync(IEnumerable<VideoId> videoIds, DownloadOptions? options = null, DownloadBatchOptions? batchOptions = null, CancellationToken cancellationToken = default);
@@ -57,6 +63,37 @@ internal sealed class YouTubeDownloadsClient(YouTubeClient owner, InnerTubeSessi
     public DownloadBatch CreatePlaylist(PlaylistId id, DownloadOptions? options = null, DownloadBatchOptions? batchOptions = null) => CreateBatch(PlaylistVideos(id), options, batchOptions);
     public DownloadBatch CreatePlaylist(string id, DownloadOptions? options = null, DownloadBatchOptions? batchOptions = null) => CreatePlaylist(PlaylistId.Parse(id), options, batchOptions);
 
+    public Task<VideoInteractiveArchive> ArchiveInteractivityAsync(Video video, string directory, bool includeImages = true, CancellationToken cancellationToken = default)
+    {
+        owner.ThrowIfDisposed();
+        ArgumentNullException.ThrowIfNull(video);
+        return VideoInteractiveArchiveWriter.WriteAsync(session.HttpClient, video.Id, video.Interactivity, directory, includeImages, cancellationToken);
+    }
+
+    public async Task<string> DownloadThumbnailAsync(Uri url, string path, CancellationToken cancellationToken = default)
+    {
+        owner.ThrowIfDisposed();
+        ArgumentNullException.ThrowIfNull(url);
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        cancellationToken.ThrowIfCancellationRequested();
+        DownloadFiles.RequireImageUrl(url);
+        var fullPath = Path.GetFullPath(path);
+        var directory = Path.GetDirectoryName(fullPath)!;
+        Directory.CreateDirectory(directory);
+        var temporary = fullPath + ".tmp-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            await DownloadFiles.DownloadImageAsync(session.HttpClient, url, _ => temporary, cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            File.Move(temporary, fullPath);
+            return fullPath;
+        }
+        finally
+        {
+            if (File.Exists(temporary)) File.Delete(temporary);
+        }
+    }
+
     public async Task<DownloadResult> DownloadAsync(VideoId id, DownloadOptions? options = null, CancellationToken cancellationToken = default)
     {
         var job = CreateJob(id, options);
@@ -81,7 +118,8 @@ internal sealed class YouTubeDownloadsClient(YouTubeClient owner, InnerTubeSessi
     {
         owner.ThrowIfDisposed();
         return new DownloadPipeline(session.HttpClient, owner.Videos.GetAsync, owner.Videos.GetStreamManifestAsync,
-            session.Options.TimeProvider, (id, token) => owner.Videos.GetStreamManifestAsync(id, false, token));
+            session.Options.TimeProvider, (id, token) => owner.Videos.GetStreamManifestAsync(id, false, token),
+            owner.Videos.GetStoryboardManifestAsync);
     }
     private async IAsyncEnumerable<VideoId> PlaylistVideos(PlaylistId id, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token = default)
     {

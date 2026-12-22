@@ -1,0 +1,23 @@
+{
+  "contents": {
+    "twoColumnWatchNextResults": {
+      "results": {
+        "results": {
+          "contents": [
+            {
+              "videoPrimaryInfoRenderer": {
+                "title": { "simpleText": "Watch title" },
+                "superTitleLink": {
+                  "runs": [
+                    { "text": "#Unrelated", "navigationEndpoint": { "commandMetadata": { "webCommandMetadata": { "url": "/hashtag/unrelated" } } } },
+                    { "text": "#9 hyped", "navigationEndpoint": { "commandMetadata": { "webCommandMetadata": { "url": "/feed/hype" } } } }
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

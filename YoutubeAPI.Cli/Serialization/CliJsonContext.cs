@@ -14,6 +14,7 @@ using YoutubeAPI.Models.Playlists;
 using YoutubeAPI.Models.Search;
 using YoutubeAPI.Models.Streams;
 using YoutubeAPI.Models.Videos;
+using YoutubeAPI.Models.Hype;
 
 namespace YoutubeAPI.Cli.Serialization;
 
@@ -38,8 +39,15 @@ namespace YoutubeAPI.Cli.Serialization;
         typeof(JsonStringEnumConverter<CommentSort>),
         typeof(JsonStringEnumConverter<ChannelVideoSort>),
         typeof(JsonStringEnumConverter<DownloadState>),
+        typeof(JsonStringEnumConverter<FreeHypeStatus>),
     ])]
+[JsonSerializable(typeof(HypeShelfOutput[]))]
+[JsonSerializable(typeof(HypeChartEntry[]))]
+[JsonSerializable(typeof(HypeAvailabilityOutput))]
+[JsonSerializable(typeof(HypeFreeOutput))]
+[JsonSerializable(typeof(HypeBadge))]
 [JsonSerializable(typeof(Video))]
+[JsonSerializable(typeof(VideoInteractivity))]
 [JsonSerializable(typeof(VideoSummary))]
 [JsonSerializable(typeof(Channel))]
 [JsonSerializable(typeof(ChannelSummary))]
@@ -87,6 +95,9 @@ namespace YoutubeAPI.Cli.Serialization;
 [JsonSerializable(typeof(HistoryActionResult))]
 [JsonSerializable(typeof(RatingActionResult))]
 [JsonSerializable(typeof(RatingGetResult))]
+[JsonSerializable(typeof(StoryboardManifest))]
+[JsonSerializable(typeof(Storyboard))]
+[JsonSerializable(typeof(StoryboardFileResult))]
 [JsonSerializable(typeof(StreamManifest))]
 [JsonSerializable(typeof(MuxedStreamInfo))]
 [JsonSerializable(typeof(VideoStreamInfo))]
@@ -94,6 +105,7 @@ namespace YoutubeAPI.Cli.Serialization;
 [JsonSerializable(typeof(ClosedCaptionTrack))]
 [JsonSerializable(typeof(VideoPlaybackProgress))]
 [JsonSerializable(typeof(VideoProgressResult))]
+[JsonSerializable(typeof(VideoReplayHeatmapResult))]
 [JsonSerializable(typeof(CliConfig))]
 [JsonSerializable(typeof(CommentActionResult))]
 [JsonSerializable(typeof(TranslateResult))]

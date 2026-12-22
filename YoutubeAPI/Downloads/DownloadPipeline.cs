@@ -1,28 +1,33 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using YoutubeAPI.Models.Streams;
 using YoutubeAPI.Models.ValueTypes;
 using YoutubeAPI.Models.Videos;
 
 namespace YoutubeAPI.Downloads;
 
-internal sealed class DownloadPipeline
+internal sealed partial class DownloadPipeline
 {
     private readonly HttpClient _http;
     private readonly Func<VideoId, CancellationToken, Task<Video>> _getVideo;
     private readonly Func<VideoId, CancellationToken, Task<StreamManifest>> _getManifest;
     private readonly Func<VideoId, CancellationToken, Task<StreamManifest>>? _getStockManifest;
+    private readonly Func<VideoId, CancellationToken, Task<StoryboardManifest>>? _getStoryboardManifest;
     private readonly TimeProvider _clock;
 
     internal DownloadPipeline(HttpClient httpClient, Func<VideoId, CancellationToken, Task<Video>> videoResolver,
         Func<VideoId, CancellationToken, Task<StreamManifest>> manifestResolver, TimeProvider timeProvider,
-        Func<VideoId, CancellationToken, Task<StreamManifest>>? stockManifestResolver = null)
+        Func<VideoId, CancellationToken, Task<StreamManifest>>? stockManifestResolver = null,
+        Func<VideoId, CancellationToken, Task<StoryboardManifest>>? storyboardManifestResolver = null)
     {
         _http = httpClient;
         _getVideo = videoResolver;
         _getManifest = manifestResolver;
         _getStockManifest = stockManifestResolver;
+        _getStoryboardManifest = storyboardManifestResolver;
         _clock = timeProvider;
     }
 
@@ -174,9 +179,30 @@ internal sealed class DownloadPipeline
                     : Task.FromResult<string?>(null);
                 await Task.WhenAll(subtitleTask, thumbnailTask).ConfigureAwait(false);
                 var subtitleFiles = await subtitleTask.ConfigureAwait(false);
-                artifacts.AddRange(subtitleFiles.Select(x => x.Path));
+                if (options.SubtitleLanguages is not null)
+                    artifacts.AddRange(subtitleFiles.Select(x => x.Path));
                 var thumbnail = await thumbnailTask.ConfigureAwait(false);
-                if (thumbnail is not null) artifacts.Add(thumbnail);
+                if (thumbnail is not null && options.WriteThumbnail && !options.EmbedThumbnail)
+                    artifacts.Add(thumbnail);
+                if (options.WriteStoryboards)
+                {
+                    var resolve = _getStoryboardManifest ?? throw new InvalidOperationException("No storyboard resolver is available.");
+                    var storyboards = await resolve(id, token).ConfigureAwait(false);
+                    if (storyboards.Levels.Count > 0)
+                    {
+                        var archive = Path.Combine(work, "storyboards.zip");
+                        await storyboards.DownloadAsync(archive, token).ConfigureAwait(false);
+                        artifacts.Add(archive);
+                    }
+                }
+                string? videoMetadata = null;
+                if (options.WriteMetadata)
+                {
+                    videoMetadata = Path.Combine(work, "metadata.info.json");
+                    await using var metadataStream = new FileStream(videoMetadata, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.Asynchronous);
+                    await JsonSerializer.SerializeAsync(metadataStream, video, VideoMetadataJsonContext.Default.Video, token).ConfigureAwait(false);
+                    artifacts.Add(videoMetadata);
+                }
                 if (options.ConflictPolicy == DownloadConflictPolicy.Rename && File.Exists(output))
                     throw new IOException("The reserved output path was created by another process.");
                 string? tempOutput = null;
@@ -191,10 +217,8 @@ internal sealed class DownloadPipeline
                 token.ThrowIfCancellationRequested();
                 foreach (var artifact in artifacts)
                 {
-                    var publish = artifact.EndsWith(".vtt", StringComparison.Ordinal) ? options.SubtitleLanguages is not null :
-                        options.WriteThumbnail && !options.EmbedThumbnail;
-                    if (!publish) continue;
-                    var dest = output + "." + Path.GetFileName(artifact);
+                    var isMetadata = string.Equals(artifact, videoMetadata, StringComparison.Ordinal);
+                    var dest = isMetadata ? output + ".info.json" : output + "." + Path.GetFileName(artifact);
                     if (File.Exists(dest) && options.ConflictPolicy != DownloadConflictPolicy.Overwrite)
                         throw new IOException($"The requested sidecar already exists: {dest}");
                     File.Move(artifact, dest, options.ConflictPolicy == DownloadConflictPolicy.Overwrite);
@@ -213,8 +237,7 @@ internal sealed class DownloadPipeline
             }
             finally
             {
-                foreach (var artifact in artifacts) if (File.Exists(artifact)) File.Delete(artifact);
-                if (Directory.Exists(work)) Directory.Delete(work, true);
+                Directory.Delete(work, recursive: true);
             }
         }
     }
@@ -239,16 +262,10 @@ internal sealed class DownloadPipeline
 
     private async Task<string?> DownloadThumbnailAsync(Video video, string output, CancellationToken token)
     {
-        var thumbnail = video.Thumbnails.OrderByDescending(item => item.Width * (long)item.Height).FirstOrDefault();
+        var thumbnail = video.Thumbnails.MaxBy(item => item.Width * (long)item.Height);
         if (thumbnail is null) return null;
-        using var response = await _http.GetAsync(thumbnail.Url, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
-        response.EnsureSuccessStatusCode();
-        var extension = DownloadFiles.ThumbnailExtension(response.Content.Headers.ContentType?.MediaType, thumbnail.Url);
-        var path = Path.Combine(output, "thumbnail." + extension);
-        await using var source = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
-        await using var destination = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None, 81920, FileOptions.Asynchronous);
-        await source.CopyToAsync(destination, token).ConfigureAwait(false);
-        return path;
+        return await DownloadFiles.DownloadImageAsync(_http, thumbnail.Url,
+            extension => Path.Combine(output, "thumbnail." + extension), token).ConfigureAwait(false);
     }
 
     private static async Task PrepareResumeAsync(string metadataPath, VideoId id, (IStreamInfo stream, string path)[] files, CancellationToken token)
@@ -318,6 +335,11 @@ internal sealed class DownloadPipeline
             catch (IOException exception) when (policy == DownloadConflictPolicy.Rename && IsSharingViolation(exception)) { }
         }
     }
+
+    [JsonSerializable(typeof(Video))]
+    [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
+    private partial class VideoMetadataJsonContext : JsonSerializerContext;
 
     private static bool IsSharingViolation(IOException exception) =>
         OperatingSystem.IsWindows() ? (exception.HResult & 0xffff) is 32 or 33 :

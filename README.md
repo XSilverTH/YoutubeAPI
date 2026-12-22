@@ -28,7 +28,32 @@ var video = await yt.Videos.GetAsync("https://www.youtube.com/watch?v=dQw4w9WgXc
 Console.WriteLine(video.Title);
 ```
 
-`YouTubeClient` exposes six operation clients: `Videos`, `Search`, `Channels`, `Playlists`, `Account`, and `Downloads` (`IDownloadsClient`). Video operations also expose comments as `Videos.Comments`.
+`YouTubeClient` exposes `Videos`, `Search`, `Channels`, `Playlists`, `Hype`, `Account`, and `Downloads`. Video operations also expose comments as `Videos.Comments`.
+
+## YouTube Hype
+
+Browse the [Hype leaderboard](https://www.youtube.com/feed/hype) without signing in. Each shelf includes preview entries and, when YouTube offers a full chart, a reference you can pass back to the client:
+
+```csharp
+using YoutubeAPI;
+
+using var yt = new YouTubeClient();
+var shelves = await yt.Hype.GetLeaderboardAsync();
+foreach (var shelf in shelves)
+    Console.WriteLine($"{shelf.Title} ({shelf.PreviewEntries.Count} preview entries)");
+
+if (shelves.FirstOrDefault(shelf => shelf.Chart is not null)?.Chart is { } chart)
+{
+    foreach (var entry in await yt.Hype.GetChartAsync(chart))
+        Console.WriteLine($"{entry.Badge?.Label ?? "—"}  {entry.Title}");
+}
+```
+
+YouTube determines the regional leaderboard. A badge's rank is the one shown by YouTube, not the entry's position in a topic chart. `yt.Videos.GetAsync(...)` also returns `Video.HypeBadge` when YouTube shows it on the watch page. A missing badge does not indicate how many points the video has or whether you can Hype it.
+
+With a signed-in client, `yt.Hype.IsFreeHypeAvailableAsync(videoId)` checks for the action without submitting it. `yt.Hype.HypeFreeAsync(videoId)` sends one free Hype if offered; you can't undo it. The result distinguishes `Unavailable`, `Confirmed`, and `Indeterminate`. After an indeterminate result, check YouTube before trying again: the Hype may have counted. Any remaining-allowance text is YouTube's display text, not a numeric quota. Paid Hype is not supported.
+
+For dependency injection, register `IHypeClient` from your `YouTubeClient.Hype` instance. `IYouTubeClient` is unchanged.
 
 ## `ytapi` command-line client
 
@@ -56,6 +81,35 @@ Paginated commands accept `--pages` (one page by default), `--all`, `--limit`, a
 
 Destructive operations such as `account history clear`, `playlist delete`, and `video comments delete` require `--yes` when confirmation is unavailable or disabled (including redirected/non-interactive use).
 
+### Inspect interactive video metadata
+
+```sh
+ytapi video interactive be4JB2Xe0Vc --text
+ytapi video interactive be4JB2Xe0Vc --json --save ./pbs-interactive
+```
+
+`--save` writes `interactivity.json` and the supplied images without downloading any video or following any card link. Add `--no-images` to save only metadata. `video info --json` also includes the interactive metadata.
+### Inspect Most replayed data
+
+```sh
+ytapi video heatmap YE7VzlLtp-4 --text
+ytapi video heatmap YE7VzlLtp-4 --at 9:15.210 --text
+ytapi video heatmap YE7VzlLtp-4 --json --pretty > bunny-heatmap.json
+```
+
+The text summary distinguishes YouTube's highlighted regions from the segment with the highest score. `--at` accepts seconds, `mm:ss`, or `hh:mm:ss`, with optional fractional seconds. JSON keeps the full timeline even when you inspect one timestamp. If YouTube didn't supply a heatmap, the result has `heatmap: null`; a failed request is an error.
+
+### Browse Hype charts
+
+```sh
+ytapi hype leaderboard --text
+ytapi hype chart 1 --text
+ytapi hype availability VIDEO --cookies /private/path/cookies.txt
+ytapi hype free VIDEO --cookies /private/path/cookies.txt
+```
+
+Pass the shelf number shown by `hype leaderboard` to `hype chart`. `VIDEO` is a video ID or URL. `hype free` asks for confirmation; use `--yes` only if you intend to submit, including in a non-interactive shell. `video info` includes the watch-page Hype badge when available.
+
 ### Download media
 
 `ytapi download` downloads one or more videos. It accepts video IDs and supported YouTube URLs, as well as playlist targets. Downloads are ordinary file transfers of supported stream URLs—not live HLS/DASH recording or a full yt-dlp replacement.
@@ -74,7 +128,9 @@ Combined audio/video is the default. `--quality 1080p` caps video height; `--pre
 
 At the same resolution and frame rate, the downloader prefers AV1, then VP9, then H.264 when available, rather than defaulting to the largest stream.
 
-`--subtitles` writes sidecars for all available subtitle languages; use `--sub-langs en,en-US` to write only selected languages. `--thumbnail` writes a thumbnail sidecar. `--embed-subs` embeds the selected subtitle tracks (all by default), and `--embed-thumbnail` embeds the thumbnail; neither embed option writes a sidecar by itself. Sidecar paths are included in results.
+`--subtitles` writes sidecars for all available subtitle languages; use `--sub-langs en,en-US` to write only selected languages. `--thumbnail` writes a thumbnail sidecar. `--storyboards` writes a `.storyboards.zip` sidecar if YouTube provides finite storyboard levels. `--embed-subs` embeds the selected subtitle tracks (all by default), and `--embed-thumbnail` embeds the thumbnail; neither embed option writes a sidecar by itself. Sidecar paths are included in results.
+
+Use `ytapi download YE7VzlLtp-4 --write-metadata` to save the video metadata, including the complete replay heatmap when available, to `<media-path>.info.json`. In library downloads, set `DownloadOptions.WriteMetadata`.
 
 `-o` / `--output` sets the output filename template; `--output-dir` selects its directory (including a caller-controlled directory in a template). The default template is `%(title)s [%(id)s].%(ext)s`. Supported substitutions are title, video ID, and extension; substituted metadata is sanitized. Existing-file handling defaults to rename to avoid clobbering; choose `--overwrite` to replace or `--skip-existing` to leave existing files untouched. These conflict options are mutually exclusive.
 
@@ -185,11 +241,147 @@ await foreach (var item in yt.Playlists.GetItemsAsync(playlistId, cancellationTo
 
 `Playlists.CreateAsync` can take `initialVideos` as `IEnumerable<VideoId>`; playlist creation and mutations require authenticated permissions.
 
+## Video cards and end screens
+
+`Videos.GetAsync` includes information cards and end screens in `video.Interactivity` when YouTube returns them. It uses the same player and watch metadata requests as before. A missing collection means no metadata was returned for that feature, not necessarily that the video has none. Some cards are listed without timing or a teaser, and an end screen video ID alone does not tell you whether the creator chose it or YouTube did.
+
+```csharp
+using YoutubeAPI;
+using YoutubeAPI.Models.Videos;
+
+using var yt = new YouTubeClient();
+var video = await yt.Videos.GetAsync("be4JB2Xe0Vc");
+
+if (video.Interactivity.Cards is { } cards)
+{
+    foreach (var card in cards.Items)
+    {
+        var target = card.Destination switch
+        {
+            VideoDestination linked => $"Video: {linked.Id}",
+            PlaylistDestination linked => $"Playlist: {linked.Id}",
+            ChannelDestination linked => $"Channel: {linked.Id}",
+            ExternalLinkDestination link => link.TargetUrl.AbsoluteUri,
+            _ => "No supported link"
+        };
+        Console.WriteLine($"{card.Title ?? card.Teaser?.Text}: {target}");
+    }
+}
+```
+
+Call `GetVideoAsync`, `GetPlaylistAsync`, or `GetChannelAsync` on the matching destination only when the user chooses to open it. The destination uses the same client as the source video. If you read the metadata back from JSON, use the typed ID with your current client instead: for example, `await yt.Videos.GetAsync(linked.Id)`.
+
+For a custom player, `cards.GetScheduledTeasers(position)` checks the teaser schedule separately from `cards.GetActiveCards(position)`, which checks known active cue windows. `endScreen.GetActiveElements(position)` uses each element's own interval. Positions are relative to the start of playback, and intervals include the start but exclude the end. YouTube can omit bounds or override visibility, so these queries don't predict exactly what its player will display.
+
+Use the displayed video content box, excluding letterboxing, to position end screen elements: `Left` and `Width` are fractions of video width, `Top` and supplied `Height` are fractions of video height, and `AspectRatio` is the element's width divided by its height. `element.Layout.GetPixelBounds(videoWidth, videoHeight)` converts a complete layout to video-relative pixels.
+
+To archive a loaded video, use the downloads client. The manifest preserves source image URLs and maps downloaded images to relative paths. It does not overwrite an existing archive.
+
+```csharp
+using System.Text.Json;
+using YoutubeAPI.Downloads;
+
+// Continue with the loaded video and client from above.
+await yt.Downloads.ArchiveInteractivityAsync(video, "./pbs-interactive");
+
+var json = JsonSerializer.Serialize(video.Interactivity,
+    VideoInteractivityJsonContext.Default.VideoInteractivity);
+```
+
+Pass `includeImages: false` to archive just the metadata. To download one referenced image, pass its `Thumbnail.Url` and the desired file path to `yt.Downloads.DownloadThumbnailAsync`.
+## Most replayed heatmaps
+
+If you're already fetching video details, read `Video.ReplayHeatmap`; it uses the same watch response as other metadata and doesn't add a request. If you only need the timeline, use `Videos.GetReplayHeatmapAsync` with a `VideoId`, ID string, or supported URL.
+
+```csharp
+using System.Text.Json;
+using YoutubeAPI;
+
+using var yt = new YouTubeClient();
+var video = await yt.Videos.GetAsync("https://youtu.be/YE7VzlLtp-4");
+
+if (video.ReplayHeatmap is { } heatmap)
+{
+    // YouTube's highlighted moment, if supplied.
+    if (heatmap.Highlights.FirstOrDefault() is { } highlight)
+        Console.WriteLine($"{highlight.Label}: {highlight.Timestamp ?? highlight.Start}");
+
+    // The highest score in the supplied timeline, computed locally.
+    if (heatmap.HighestIntensitySegment is { } peak)
+        Console.WriteLine($"Highest score: {peak.Start}–{peak.End}");
+
+    var at = heatmap.GetSegmentAt(TimeSpan.FromMinutes(9));
+    Console.WriteLine(at?.NormalizedIntensity is { } score ? $"{score:G}" : "No score here");
+
+    // Plot each original interval as a bar from Start to End without resampling.
+    var window = heatmap.GetSegmentsInRange(TimeSpan.FromMinutes(9), TimeSpan.FromMinutes(10));
+    foreach (var segment in window)
+        if (segment.NormalizedIntensity is { } intensity)
+            Console.WriteLine(FormattableString.Invariant(
+                $"{segment.Start.TotalSeconds}\t{segment.End.TotalSeconds}\t{intensity}"));
+
+    using var archive = File.Create("bunny-heatmap.json");
+    await JsonSerializer.SerializeAsync(archive, heatmap);
+}
+```
+
+The score is YouTube's normalized replay intensity for this video, not a view count, a retention percentage, or private creator analytics. Scores aren't comparable between videos as absolute replay frequencies. Zero is a supplied score; `null` is missing or invalid. `Highlights` preserves the timestamps, visible ranges, and labels YouTube supplied, and a highlight can differ from or span several scored segments. `HighestIntensitySegment` ignores missing scores and returns the earliest segment on a tie.
+
+Segments are start-inclusive and end-exclusive: a shared boundary belongs to the next segment, and gaps and the final end have no containing segment. Range queries return original segments intersecting `[start, end)` without clipping them. Use `Segments` to plot or archive the whole timeline. For NativeAOT, register `VideoReplayHeatmap` in your `System.Text.Json` source-generation context.
+
+`Videos.GetReplayHeatmapAsync` returns `null` when YouTube supplies no usable heatmap and throws on request failure. `Video.GetReplayHeatmapAsync` reuses the metadata result or requests watch data from the attached client if that result wasn't retrieved. Availability depends on what YouTube sends; the library doesn't infer a heatmap from duration, views, or live status.
+
 ## Stream manifests and transcripts
 
 Some videos require a JavaScript runtime for playback and downloads. Install Node.js and make sure `node` is on `PATH` before starting the application. On Linux, YoutubeAPI can also use the `jsc` shell supplied by WebKitGTK.
 
 `Videos.GetStreamManifestAsync(videoId)` returns stream metadata, including available audio, video, and muxed stream information and caption tracks. Transcript enumeration is available through the video transcript methods. `YoutubeAPI.Downloads` can select and download supported streams, with optional ffmpeg processing; the API does not record live HLS/DASH streams.
+
+## Storyboards and seek previews
+
+Fetch a storyboard manifest once for a video. Looking up successive seek positions is then local: each frame gives you the original sheet URL and a pixel rectangle to display in your player.
+
+```csharp
+using YoutubeAPI;
+
+using var yt = new YouTubeClient();
+var storyboards = await yt.Videos.GetStoryboardManifestAsync("https://youtu.be/dQw4w9WgXcQ");
+// If you already have a fetched Video, use await video.GetStoryboardManifestAsync().
+
+if (storyboards.GetFrameAt(TimeSpan.FromSeconds(30)) is { } preview)
+{
+    Console.WriteLine(preview.Sheet.Url);
+    Console.WriteLine($"Crop: {preview.X}, {preview.Y}, {preview.Width} × {preview.Height}");
+}
+```
+
+`Levels` lists all finite storyboard resolutions. Use `GetLevel(level)` to choose an exact level or `GetBestLevel(maxWidth: 160, maxHeight: 90)` to choose the largest that fits. Each level exposes its frame interval, grid, and frame and sheet counts. `Frames` and `Sheets` enumerate metadata on demand, and `GetFrame(index)` and `GetSheet(index)` use zero-based indexes. `GetFrameAt` selects the scheduled frame at or immediately before a position; it returns `null` when no preview covers that position.
+
+```csharp
+if (storyboards.GetBestLevel() is { } level)
+{
+    await level.GetSheet(0).DownloadAsync("original.jpg");
+    if (level.GetFrameAt(TimeSpan.FromSeconds(30)) is { } preview)
+        await preview.DownloadAsync("preview.png");
+    await storyboards.DownloadAsync("storyboards.zip");
+}
+```
+
+Each download also accepts a writable stream and leaves it open. The ZIP contains the original sheets at every finite level and `storyboard.json` with the grids, timing, and sheet paths for offline use. Only PNG extraction needs ffmpeg. It crops the requested sheet rather than downloading the video, and recently used sheet bytes are reused across frame extractions in the same client. Metadata, original sheet downloads, and ZIP archives require no image codec.
+
+Sheet URLs are temporary; `ExpiresAt` is available when YouTube supplies an explicit expiry. If a sheet expires, fetch a new manifest and select the frame or sheet again. Some videos have no storyboards; the library does not generate substitutes. A live player template, when present, is exposed separately as `Live` because it does not describe a finite timeline. Animated hover thumbnails on video cards are not seek previews and are not returned by this API.
+
+The CLI exposes the same operations:
+
+```sh
+ytapi video storyboards dQw4w9WgXcQ --text
+ytapi video storyboards info dQw4w9WgXcQ 2 --json
+ytapi video storyboards sheet dQw4w9WgXcQ 2 0 -o sheet.jpg
+ytapi video storyboards preview dQw4w9WgXcQ 00:30 --level 2 -o preview.png
+ytapi video storyboards archive dQw4w9WgXcQ -o storyboards.zip
+```
+
+The preview command accepts seconds or a clock time and picks the best available resolution unless you set `--level`. Standalone storyboard downloads replace the destination file and print its path (as a result object in JSON or NDJSON). Use `ytapi download --storyboards` to save the archive alongside a media download with the usual file-conflict policy.
 
 ## Optional cookie authentication
 

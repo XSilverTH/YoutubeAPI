@@ -96,6 +96,25 @@ internal static partial class DownloadFiles
         await destination.FlushAsync(token).ConfigureAwait(false);
     }
 
+    internal static void RequireImageUrl(Uri uri)
+    {
+        if (!uri.IsAbsoluteUri || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+            throw new ArgumentException("Image URLs must use HTTP or HTTPS.", nameof(uri));
+    }
+
+    internal static async Task<string> DownloadImageAsync(HttpClient client, Uri uri, Func<string, string> getPath, CancellationToken token)
+    {
+        RequireImageUrl(uri);
+        using var response = await client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+        var path = getPath(ThumbnailExtension(response.Content.Headers.ContentType?.MediaType, uri));
+        await using var source = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+        await using var destination = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        await source.CopyToAsync(destination, token).ConfigureAwait(false);
+        await destination.FlushAsync(token).ConfigureAwait(false);
+        return path;
+    }
+
     internal static string ThumbnailExtension(string? contentType, Uri uri) => contentType?.Split(';', 2)[0].Trim().ToLowerInvariant() switch
     {
         "image/jpeg" or "image/jpg" => "jpg", "image/png" => "png", "image/webp" => "webp", "image/gif" => "gif", "image/avif" => "avif",

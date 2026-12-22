@@ -41,6 +41,8 @@ public sealed record Video(
     DateOnly? UploadDate,
     LiveBroadcastState LiveState) : IVideo
 {
+    /// <summary>The Hype rank displayed for this video, when present in the watch response.</summary>
+    public YoutubeAPI.Models.Hype.HypeBadge? HypeBadge { get; init; }
     [JsonIgnore]
     internal ModelState<YouTubeClient?> Owner { get; set; }
 
@@ -56,8 +58,28 @@ public sealed record Video(
     /// <summary>Gets chapters extracted from YouTube's player bar or macro-markers panel.</summary>
     public IReadOnlyList<VideoChapter> Chapters { get; init; } = [];
 
-[JsonIgnore]
+    /// <summary>Gets information cards and the end screen reported by the loaded YouTube responses.</summary>
+    public VideoInteractivity Interactivity { get; init; } = VideoInteractivity.Empty;
+
+    /// <summary>Gets YouTube's Most replayed heatmap, if included with this video's metadata.</summary>
+    /// <remarks>Reading this property never sends a request. Use <see cref="GetReplayHeatmapAsync"/> to surface watch-data request failures.</remarks>
+    public VideoReplayHeatmap? ReplayHeatmap { get; init; }
+
+    [JsonIgnore]
+    internal ModelState<bool> HasReplayHeatmapResult { get; init; }
+
+    [JsonIgnore]
     internal ModelState<PlaybackTrackingInfo?> Tracking { get; init; }
+
+    /// <summary>Gets YouTube's Most replayed heatmap, or <c>null</c> if unavailable.</summary>
+    /// <remarks>Reuses the metadata result when available. Otherwise requests watch data through the attached client.</remarks>
+    public Task<VideoReplayHeatmap?> GetReplayHeatmapAsync(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return ReplayHeatmap is not null || HasReplayHeatmapResult.Value
+            ? Task.FromResult(ReplayHeatmap)
+            : Owner.RequireClient().Videos.GetReplayHeatmapAsync(Id, cancellationToken);
+    }
 
     public PlaybackTracker CreatePlaybackTracker() =>
         Owner.RequireClient().Videos.CreatePlaybackTracker(this);
@@ -70,6 +92,9 @@ public sealed record Video(
         Owner.RequireClient().Videos.GetTranscriptTracksAsync(Id, cancellationToken);
     public Task<StreamManifest> GetStreamManifestAsync(CancellationToken cancellationToken = default) =>
         Owner.RequireClient().Videos.GetStreamManifestAsync(Id, cancellationToken);
+    /// <summary>Gets YouTube's seek preview metadata without downloading any image sheets.</summary>
+    public Task<StoryboardManifest> GetStoryboardManifestAsync(CancellationToken cancellationToken = default) =>
+        Owner.RequireClient().Videos.GetStoryboardManifestAsync(Id, cancellationToken);
     public IAsyncEnumerable<CommentThread> GetCommentsAsync(CommentSort sort = CommentSort.Top, CancellationToken cancellationToken = default) =>
         Owner.RequireClient().Videos.Comments.GetThreadsAsync(Id, sort, cancellationToken);
     public Task LikeAsync(CancellationToken cancellationToken = default) =>

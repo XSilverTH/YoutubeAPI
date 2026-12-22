@@ -103,3 +103,5 @@ public sealed record VideoProgressResult(
 public sealed record CommentActionResult(string Action, CommentId CommentId);
 
 public sealed record TranslateResult(CommentId CommentId, string Text);
+
+public sealed record StoryboardFileResult(VideoId VideoId, string Path);
