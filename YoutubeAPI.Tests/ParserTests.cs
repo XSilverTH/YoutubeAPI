@@ -1261,4 +1261,271 @@ public class ParserTests
 
         Assert.Null(decoyOnlyDoc.RootElement.FindBrowseId());
     }
+
+    [Fact]
+    public void ParseStructuredDescriptionAttributesExtractsMusicAndGameHeroCards()
+    {
+        using var doc = JsonDocument.Parse("""
+            {
+              "engagementPanels": [
+                {
+                  "engagementPanelSectionListRenderer": {
+                    "panelIdentifier": "engagement-panel-structured-description",
+                    "content": {
+                      "structuredDescriptionContentRenderer": {
+                        "items": [
+                          {
+                            "itemSectionRenderer": {
+                              "sectionIdentifier": "hero-card",
+                              "contents": [
+                                {
+                                  "cardViewModel": {
+                                    "accessibilityId": "music_album_hero_card",
+                                    "background": {
+                                      "heroCardBackgroundViewModel": {
+                                        "image": {
+                                          "sources": [
+                                            {
+                                              "url": "https://yt3.googleusercontent.com/album-art",
+                                              "width": 0,
+                                              "height": 0
+                                            }
+                                          ]
+                                        }
+                                      }
+                                    },
+                                    "bodyContent": {
+                                      "heroCardBodyViewModel": {
+                                        "topContent": {
+                                          "thumbnailBadgeViewModel": {
+                                            "icon": {
+                                              "sources": [
+                                                { "clientResource": { "imageName": "YTICON_FILL_AUDIO_S24" } }
+                                              ]
+                                            },
+                                            "text": "アルバム"
+                                          }
+                                        },
+                                        "bodyContent": {
+                                          "linearLayoutViewModel": {
+                                            "items": [
+                                              {
+                                                "contentMetadataViewModel": {
+                                                  "metadataRows": [
+                                                    { "metadataParts": [{ "text": { "content": "好きな隙間" } }] },
+                                                    { "metadataParts": [{ "text": { "content": "AnythingBecomeMoe and Una Otomachi" } }] }
+                                                  ]
+                                                }
+                                              }
+                                            ]
+                                          }
+                                        }
+                                      }
+                                    },
+                                    "rendererContext": {
+                                      "commandContext": {
+                                        "onTap": {
+                                          "innertubeCommand": {
+                                            "commandMetadata": {
+                                              "webCommandMetadata": {
+                                                "url": "/playlist?list=OLAK5uy_kU3amgkvp3rgEuSS-C0lCPrJzRvps91Ig&playnext=1&index=1"
+                                              }
+                                            },
+                                            "watchPlaylistEndpoint": {
+                                              "playlistId": "OLAK5uy_kU3amgkvp3rgEuSS-C0lCPrJzRvps91Ig"
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                },
+                                {
+                                  "cardViewModel": {
+                                    "accessibilityId": "gaming_hero_card",
+                                    "background": {
+                                      "heroCardBackgroundViewModel": {
+                                        "image": {
+                                          "sources": [
+                                            { "url": "https://yt3.ggpht.com/game-small", "width": 175, "height": 245 },
+                                            { "url": "https://yt3.ggpht.com/game-large", "width": 350, "height": 490 }
+                                          ]
+                                        }
+                                      }
+                                    },
+                                    "bodyContent": {
+                                      "heroCardBodyViewModel": {
+                                        "topContent": {
+                                          "thumbnailBadgeViewModel": {
+                                            "icon": {
+                                              "sources": [
+                                                { "clientResource": { "imageName": "YTICON_OUTLINE_GAME_CONTROLLER_S24" } }
+                                              ]
+                                            },
+                                            "text": "Game"
+                                          }
+                                        },
+                                        "bodyContent": {
+                                          "linearLayoutViewModel": {
+                                            "items": [
+                                              {
+                                                "contentMetadataViewModel": {
+                                                  "metadataRows": [
+                                                    { "metadataParts": [{ "text": { "content": "Minecraft" } }] },
+                                                    { "metadataParts": [{ "text": { "content": "2009" } }] }
+                                                  ]
+                                                }
+                                              }
+                                            ]
+                                          }
+                                        }
+                                      }
+                                    },
+                                    "rendererContext": {
+                                      "commandContext": {
+                                        "onTap": {
+                                          "innertubeCommand": {
+                                            "browseEndpoint": {
+                                              "browseId": "UCQvWX73GQygcwXOTSf_VDVg"
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                },
+                                {
+                                  "cardViewModel": {
+                                    "accessibilityId": "podcast_hero_card",
+                                    "bodyContent": {
+                                      "heroCardBodyViewModel": {
+                                        "topContent": {
+                                          "thumbnailBadgeViewModel": {
+                                            "icon": {
+                                              "sources": [
+                                                { "clientResource": { "imageName": "PODCAST" } }
+                                              ]
+                                            },
+                                            "text": "Podcast"
+                                          }
+                                        },
+                                        "bodyContent": {
+                                          "linearLayoutViewModel": {
+                                            "items": [
+                                              {
+                                                "contentMetadataViewModel": {
+                                                  "metadataRows": [
+                                                    { "metadataParts": [{ "text": { "content": "Some Podcast" } }] }
+                                                  ]
+                                                }
+                                              }
+                                            ]
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              ]
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+            """);
+
+        var (games, music) = VideosHandler.ParseStructuredDescriptionAttributes(doc.RootElement);
+
+        var track = Assert.Single(music);
+        Assert.Equal("好きな隙間", track.Title);
+        Assert.Equal("AnythingBecomeMoe and Una Otomachi", track.Subtitle);
+        Assert.Null(track.SecondarySubtitle);
+        Assert.Equal(new Uri("https://yt3.googleusercontent.com/album-art"), track.ImageUrl);
+        Assert.Equal(
+            new Uri("https://www.youtube.com/playlist?list=OLAK5uy_kU3amgkvp3rgEuSS-C0lCPrJzRvps91Ig&playnext=1&index=1"),
+            track.TargetUrl);
+        Assert.False(track.IsPortrait);
+
+        var game = Assert.Single(games);
+        Assert.Equal("Minecraft", game.Title);
+        Assert.Equal("2009", game.Subtitle);
+        Assert.Null(game.SecondarySubtitle);
+        Assert.Equal(new Uri("https://yt3.ggpht.com/game-large"), game.ImageUrl);
+        Assert.Equal(new Uri("https://www.youtube.com/channel/UCQvWX73GQygcwXOTSf_VDVg"), game.TargetUrl);
+        Assert.True(game.IsPortrait);
+    }
+
+    [Fact]
+    public void ParseStructuredDescriptionAttributesFallsBackToWatchPlaylistEndpoint()
+    {
+        using var doc = JsonDocument.Parse("""
+            {
+              "engagementPanels": [
+                {
+                  "engagementPanelSectionListRenderer": {
+                    "panelIdentifier": "engagement-panel-structured-description",
+                    "content": {
+                      "structuredDescriptionContentRenderer": {
+                        "items": [
+                          {
+                            "itemSectionRenderer": {
+                              "contents": [
+                                {
+                                  "cardViewModel": {
+                                    "accessibilityId": "music_album_hero_card",
+                                    "bodyContent": {
+                                      "heroCardBodyViewModel": {
+                                        "bodyContent": {
+                                          "linearLayoutViewModel": {
+                                            "items": [
+                                              {
+                                                "contentMetadataViewModel": {
+                                                  "metadataRows": [
+                                                    { "metadataParts": [{ "text": { "content": "Whenever You Need Somebody" } }] },
+                                                    { "metadataParts": [{ "text": { "content": "Rick Astley" } }] }
+                                                  ]
+                                                }
+                                              }
+                                            ]
+                                          }
+                                        }
+                                      }
+                                    },
+                                    "rendererContext": {
+                                      "commandContext": {
+                                        "onTap": {
+                                          "innertubeCommand": {
+                                            "watchPlaylistEndpoint": {
+                                              "playlistId": "OLAK5uy_nXAVoaa-qQkMOj5heXM-nlb3QbyPYjlvQ"
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              ]
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+            """);
+
+        var (games, music) = VideosHandler.ParseStructuredDescriptionAttributes(doc.RootElement);
+
+        Assert.Empty(games);
+        var track = Assert.Single(music);
+        Assert.Equal("Whenever You Need Somebody", track.Title);
+        Assert.Equal("Rick Astley", track.Subtitle);
+        Assert.Equal(new Uri("https://www.youtube.com/playlist?list=OLAK5uy_nXAVoaa-qQkMOj5heXM-nlb3QbyPYjlvQ"), track.TargetUrl);
+    }
 }

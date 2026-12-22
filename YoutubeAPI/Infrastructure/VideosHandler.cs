@@ -850,6 +850,14 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
         }
     }
 
+    internal static (IReadOnlyList<VideoAttributeItem> Games, IReadOnlyList<VideoAttributeItem> Music)
+        ParseStructuredDescriptionAttributes(JsonElement root)
+    {
+        var data = new NextVideoData();
+        ParseStructuredDescriptionPanels(root, data);
+        return (data.Games, data.Music);
+    }
+
     private static void ParseStructuredDescriptionPanels(JsonElement root, NextVideoData data)
     {
         if (!root.TryGetProperty("engagementPanels", out var panels) ||
@@ -879,6 +887,9 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
 
                 if (item.TryGetProperty("videoDescriptionMusicSectionRenderer", out var musicSection))
                     ParseLegacyMusicSection(musicSection, data);
+
+                if (item.TryGetProperty("itemSectionRenderer", out var itemSection))
+                    ParseItemSection(itemSection, data);
             }
         }
     }
@@ -1129,9 +1140,9 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
                 continue;
 
             if (isGameSection)
-                data.Games.Add(attr);
+                AddUniqueAttribute(data.Games, attr);
             else
-                data.Music.Add(attr);
+                AddUniqueAttribute(data.Music, attr);
         }
     }
 
@@ -1160,9 +1171,9 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
                 continue;
 
             if (isGame)
-                data.Games.Add(attr);
+                AddUniqueAttribute(data.Games, attr);
             else if (!attr.IsPortrait)
-                data.Music.Add(attr);
+                AddUniqueAttribute(data.Music, attr);
         }
     }
 
@@ -1218,8 +1229,185 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
             }
 
             if (!string.IsNullOrWhiteSpace(song))
-                data.Music.Add(new VideoAttributeItem(song, artist, album, imageUrl, targetUrl, IsPortrait: false));
+                AddUniqueAttribute(data.Music, new VideoAttributeItem(song, artist, album, imageUrl, targetUrl, IsPortrait: false));
         }
+    }
+
+    private static void ParseItemSection(JsonElement itemSection, NextVideoData data)
+    {
+        if (!itemSection.TryGetProperty("contents", out var contents) ||
+            contents.ValueKind != JsonValueKind.Array)
+            return;
+
+        foreach (var content in contents.EnumerateArray())
+        {
+            if (content.TryGetProperty("cardViewModel", out var cardVm))
+                ParseHeroCardViewModel(cardVm, data);
+
+            if (content.TryGetProperty("videoAttributesSectionViewModel", out var attrSection))
+                ParseVideoAttributesSection(attrSection, data);
+
+            if (content.TryGetProperty("horizontalCardListRenderer", out var cardList))
+                ParseHorizontalCardList(cardList, data);
+
+            if (content.TryGetProperty("videoDescriptionMusicSectionRenderer", out var musicSection))
+                ParseLegacyMusicSection(musicSection, data);
+        }
+    }
+
+    private static void ParseHeroCardViewModel(JsonElement cardVm, NextVideoData data)
+    {
+        if (!cardVm.TryGetProperty("bodyContent", out var bodyContent) ||
+            !bodyContent.TryGetProperty("heroCardBodyViewModel", out var heroBody))
+            return;
+
+        var a11yId = cardVm.TryGetProperty("accessibilityId", out var a11yEl) &&
+                     a11yEl.ValueKind == JsonValueKind.String
+            ? a11yEl.GetString()
+            : null;
+
+        string? badgeText = null;
+        string? badgeIconName = null;
+        if (heroBody.TryGetProperty("topContent", out var topContent) &&
+            topContent.TryGetProperty("thumbnailBadgeViewModel", out var badge))
+        {
+            if (badge.TryGetProperty("text", out var badgeTextEl) &&
+                badgeTextEl.ValueKind == JsonValueKind.String)
+                badgeText = badgeTextEl.GetString();
+
+            if (badge.TryGetProperty("icon", out var iconEl) &&
+                iconEl.TryGetProperty("sources", out var iconSources) &&
+                iconSources.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var src in iconSources.EnumerateArray())
+                {
+                    if (src.TryGetProperty("clientResource", out var res) &&
+                        res.TryGetProperty("imageName", out var imgName) &&
+                        imgName.ValueKind == JsonValueKind.String &&
+                        !string.IsNullOrWhiteSpace(imgName.GetString()))
+                    {
+                        badgeIconName = imgName.GetString();
+                        break;
+                    }
+                }
+            }
+        }
+
+        var isGame = a11yId?.Contains("gaming", StringComparison.OrdinalIgnoreCase) == true ||
+                     a11yId?.Contains("game", StringComparison.OrdinalIgnoreCase) == true ||
+                     badgeIconName?.Contains("GAME", StringComparison.OrdinalIgnoreCase) == true;
+        var isMusic = a11yId?.Contains("music", StringComparison.OrdinalIgnoreCase) == true ||
+                      a11yId?.Contains("song", StringComparison.OrdinalIgnoreCase) == true ||
+                      a11yId?.Contains("album", StringComparison.OrdinalIgnoreCase) == true ||
+                      badgeIconName?.Contains("AUDIO", StringComparison.OrdinalIgnoreCase) == true ||
+                      badgeIconName?.Contains("MUSIC", StringComparison.OrdinalIgnoreCase) == true;
+
+        if (!isGame && !isMusic &&
+            string.IsNullOrWhiteSpace(a11yId) &&
+            string.IsNullOrWhiteSpace(badgeIconName))
+        {
+            isGame = badgeText?.Contains("Game", StringComparison.OrdinalIgnoreCase) == true;
+            isMusic = badgeText?.Contains("Album", StringComparison.OrdinalIgnoreCase) == true ||
+                      badgeText?.Contains("Music", StringComparison.OrdinalIgnoreCase) == true ||
+                      badgeText?.Contains("Song", StringComparison.OrdinalIgnoreCase) == true;
+        }
+
+        if (!isGame && !isMusic)
+            return;
+
+        var rowTexts = new List<string>();
+        if (heroBody.TryGetProperty("bodyContent", out var innerBody) &&
+            innerBody.TryGetProperty("linearLayoutViewModel", out var layout) &&
+            layout.TryGetProperty("items", out var layoutItems) &&
+            layoutItems.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var layoutItem in layoutItems.EnumerateArray())
+            {
+                if (!layoutItem.TryGetProperty("contentMetadataViewModel", out var metaVm) ||
+                    !metaVm.TryGetProperty("metadataRows", out var rows) ||
+                    rows.ValueKind != JsonValueKind.Array)
+                    continue;
+
+                foreach (var row in rows.EnumerateArray())
+                {
+                    if (!row.TryGetProperty("metadataParts", out var parts) ||
+                        parts.ValueKind != JsonValueKind.Array)
+                        continue;
+
+                    var partTexts = new List<string>();
+                    foreach (var part in parts.EnumerateArray())
+                    {
+                        if (part.TryGetProperty("text", out var textObj) &&
+                            textObj.TryGetProperty("content", out var contentEl) &&
+                            contentEl.ValueKind == JsonValueKind.String)
+                        {
+                            var text = contentEl.GetString()?.Trim();
+                            if (!string.IsNullOrWhiteSpace(text))
+                                partTexts.Add(text);
+                        }
+                    }
+
+                    if (partTexts.Count > 0)
+                        rowTexts.Add(string.Join(" · ", partTexts));
+                }
+            }
+        }
+
+        if (rowTexts.Count == 0)
+            return;
+
+        var title = rowTexts[0];
+        var subtitle = rowTexts.Count > 1 ? rowTexts[1] : null;
+        var secondarySubtitle = rowTexts.Count > 2 ? rowTexts[2] : null;
+
+        Uri? imageUrl = null;
+        var imageWidth = 0;
+        var imageHeight = 0;
+        if (cardVm.TryGetProperty("background", out var bg) &&
+            bg.TryGetProperty("heroCardBackgroundViewModel", out var heroBg) &&
+            heroBg.TryGetProperty("image", out var imgEl) &&
+            imgEl.TryGetProperty("sources", out var sources) &&
+            sources.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var src in sources.EnumerateArray())
+            {
+                if (src.TryGetProperty("url", out var urlEl) &&
+                    Uri.TryCreate(urlEl.GetString(), UriKind.Absolute, out var parsedUrl))
+                {
+                    imageUrl = parsedUrl;
+                    imageWidth = src.TryGetProperty("width", out var wEl) && wEl.TryGetInt32(out var w) ? w : 0;
+                    imageHeight = src.TryGetProperty("height", out var hEl) && hEl.TryGetInt32(out var h) ? h : 0;
+                }
+            }
+        }
+
+        Uri? targetUrl = null;
+        if (cardVm.TryGetProperty("rendererContext", out var rCtx) &&
+            rCtx.TryGetProperty("commandContext", out var cmdCtx) &&
+            cmdCtx.TryGetProperty("onTap", out var onTap) &&
+            onTap.TryGetProperty("innertubeCommand", out var cmd))
+        {
+            targetUrl = TryExtractCommandUrl(cmd);
+        }
+
+        var isPortrait = isGame || (imageWidth > 0 && imageHeight > imageWidth);
+        var attr = new VideoAttributeItem(title, subtitle, secondarySubtitle, imageUrl, targetUrl, isPortrait);
+        if (isGame)
+            AddUniqueAttribute(data.Games, attr);
+        else
+            AddUniqueAttribute(data.Music, attr);
+    }
+
+    private static void AddUniqueAttribute(List<VideoAttributeItem> list, VideoAttributeItem item)
+    {
+        foreach (var existing in list)
+        {
+            if (string.Equals(existing.Title, item.Title, StringComparison.OrdinalIgnoreCase) &&
+                existing.TargetUrl == item.TargetUrl)
+                return;
+        }
+
+        list.Add(item);
     }
 
     private static VideoAttributeItem? ParseVideoAttributeViewModel(JsonElement vm)
@@ -1253,31 +1441,49 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
         if (vm.TryGetProperty("onTap", out var onTap) &&
             onTap.TryGetProperty("innertubeCommand", out var cmd))
         {
-            if (cmd.TryGetProperty("commandMetadata", out var cm) &&
-                cm.TryGetProperty("webCommandMetadata", out var wcm) &&
-                wcm.TryGetProperty("url", out var relUrl) &&
-                relUrl.GetString() is { } rel &&
-                !string.IsNullOrWhiteSpace(rel))
-            {
-                Uri.TryCreate(new Uri("https://www.youtube.com"), rel, out targetUrl);
-            }
-            else if (cmd.TryGetProperty("browseEndpoint", out var be) &&
-                     be.TryGetProperty("browseId", out var bid) &&
-                     bid.GetString() is { } b &&
-                     !string.IsNullOrWhiteSpace(b))
-            {
-                targetUrl = new Uri($"https://www.youtube.com/channel/{b}");
-            }
-            else if (cmd.TryGetProperty("watchEndpoint", out var we) &&
-                     we.TryGetProperty("videoId", out var wid) &&
-                     wid.GetString() is { } w &&
-                     !string.IsNullOrWhiteSpace(w))
-            {
-                targetUrl = new Uri($"https://www.youtube.com/watch?v={w}");
-            }
+            targetUrl = TryExtractCommandUrl(cmd);
         }
 
         return new VideoAttributeItem(title, subtitle, secondarySubtitle, imageUrl, targetUrl, isPortrait);
+    }
+
+    private static Uri? TryExtractCommandUrl(JsonElement cmd)
+    {
+        if (cmd.TryGetProperty("commandMetadata", out var cm) &&
+            cm.TryGetProperty("webCommandMetadata", out var wcm) &&
+            wcm.TryGetProperty("url", out var relUrl) &&
+            relUrl.GetString() is { } rel &&
+            !string.IsNullOrWhiteSpace(rel) &&
+            Uri.TryCreate(new Uri("https://www.youtube.com"), rel, out var parsedUrl))
+        {
+            return parsedUrl;
+        }
+
+        if (cmd.TryGetProperty("browseEndpoint", out var be) &&
+            be.TryGetProperty("browseId", out var bid) &&
+            bid.GetString() is { } b &&
+            !string.IsNullOrWhiteSpace(b))
+        {
+            return new Uri($"https://www.youtube.com/channel/{b}");
+        }
+
+        if (cmd.TryGetProperty("watchEndpoint", out var we) &&
+            we.TryGetProperty("videoId", out var wid) &&
+            wid.GetString() is { } w &&
+            !string.IsNullOrWhiteSpace(w))
+        {
+            return new Uri($"https://www.youtube.com/watch?v={w}");
+        }
+
+        if (cmd.TryGetProperty("watchPlaylistEndpoint", out var wpe) &&
+            wpe.TryGetProperty("playlistId", out var pid) &&
+            pid.GetString() is { } p &&
+            !string.IsNullOrWhiteSpace(p))
+        {
+            return new Uri($"https://www.youtube.com/playlist?list={p}");
+        }
+
+        return null;
     }
 
     private static PlayerVideoData ParsePlayerResponse(JsonElement root)
