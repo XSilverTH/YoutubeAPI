@@ -31,6 +31,11 @@ public sealed record Channel(
     string Description,
     IReadOnlyList<Thumbnail> Banners) : IChannel
 {
+    /// <summary>
+    ///     Whether the authenticated viewer is subscribed to this channel, or <c>null</c> if unknown or unauthenticated.
+    /// </summary>
+    public bool? IsSubscribed { get; init; }
+
     [JsonIgnore]
     internal ModelState<YouTubeClient?> Owner { get; set; }
 

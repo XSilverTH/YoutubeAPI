@@ -30,6 +30,7 @@ internal sealed class ChannelsHandler(InnerTubeSession session) : IYouTubeChanne
 
         var description = ParseChannelDescription(root);
         var banners = ParseChannelBanners(root);
+        var isSubscribed = session.Options.Authentication is not null ? ParseIsSubscribed(root) : null;
 
         var result = new Channel(
             channelSummary.Id,
@@ -40,7 +41,10 @@ internal sealed class ChannelsHandler(InnerTubeSession session) : IYouTubeChanne
             channelSummary.IsVerified,
             channelSummary.SubscriberCount,
             description,
-            banners);
+            banners)
+        {
+            IsSubscribed = isSubscribed
+        };
         ModelBinding.Attach(session.Owner, result);
         if (result.Id.Value != "UC0000000000000000000000")
             session.CacheChannel(result);
@@ -97,6 +101,8 @@ internal sealed class ChannelsHandler(InnerTubeSession session) : IYouTubeChanne
         if (channelRef.Value.StartsWith('@') && string.IsNullOrEmpty(summary.Handle))
             summary = summary with { Handle = channelRef.Value };
 
+        var isSubscribed = session.Options.Authentication is not null ? ParseIsSubscribed(root) : null;
+
         var channel = new Channel(
             summary.Id,
             summary.Title,
@@ -106,7 +112,10 @@ internal sealed class ChannelsHandler(InnerTubeSession session) : IYouTubeChanne
             summary.IsVerified,
             summary.SubscriberCount,
             ParseChannelDescription(root),
-            ParseChannelBanners(root));
+            ParseChannelBanners(root))
+        {
+            IsSubscribed = isSubscribed
+        };
         ModelBinding.Attach(session.Owner, channel);
         session.CacheChannel(channel);
     }
@@ -256,6 +265,81 @@ internal sealed class ChannelsHandler(InnerTubeSession session) : IYouTubeChanne
             return banners;
 
         return [];
+    }
+
+    internal static bool? ParseIsSubscribed(JsonElement root)
+    {
+        if (root.TryGetProperty("frameworkUpdates", out var frameworkUpdates) &&
+            frameworkUpdates.TryGetProperty("entityBatchUpdate", out var entityBatchUpdate) &&
+            entityBatchUpdate.TryGetProperty("mutations", out var mutations) &&
+            mutations.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var mutation in mutations.EnumerateArray())
+            {
+                if (mutation.TryGetProperty("payload", out var payload) &&
+                    payload.TryGetProperty("subscriptionStateEntity", out var subState) &&
+                    subState.TryGetProperty("subscribed", out var subscribedEl) &&
+                    subscribedEl.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                {
+                    return subscribedEl.GetBoolean();
+                }
+            }
+        }
+
+        if (root.TryGetProperty("header", out var header))
+            return FindSubscribedFlag(header, 0);
+
+        return null;
+    }
+
+    private static bool? FindSubscribedFlag(JsonElement element, int depth)
+    {
+        if (depth > 12)
+            return null;
+
+        if (element.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in element.EnumerateArray())
+            {
+                var found = FindSubscribedFlag(item, depth + 1);
+                if (found.HasValue)
+                    return found;
+            }
+
+            return null;
+        }
+
+        if (element.ValueKind != JsonValueKind.Object)
+            return null;
+
+        if (element.TryGetProperty("subscribeButtonRenderer", out var sbr) &&
+            sbr.ValueKind == JsonValueKind.Object &&
+            sbr.TryGetProperty("subscribed", out var sbrSub) &&
+            sbrSub.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            return sbrSub.GetBoolean();
+
+        if (element.TryGetProperty("subscribeButtonViewModel", out var sbvm) &&
+            sbvm.ValueKind == JsonValueKind.Object)
+        {
+            if (sbvm.TryGetProperty("subscribed", out var vmSub) &&
+                vmSub.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                return vmSub.GetBoolean();
+            if (sbvm.TryGetProperty("isSubscribed", out var vmIsSub) &&
+                vmIsSub.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                return vmIsSub.GetBoolean();
+        }
+
+        foreach (var property in element.EnumerateObject())
+        {
+            if (property.Value.ValueKind is JsonValueKind.Object or JsonValueKind.Array)
+            {
+                var found = FindSubscribedFlag(property.Value, depth + 1);
+                if (found.HasValue)
+                    return found;
+            }
+        }
+
+        return null;
     }
 
     private static string? FindSortContinuationToken(JsonElement root, string targetSortTitle)

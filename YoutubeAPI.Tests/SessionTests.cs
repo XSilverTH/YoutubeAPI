@@ -648,6 +648,40 @@ public class SessionTests
         }
     }
 
+    [Fact]
+    public async Task ChannelBrowsePopulatesIsSubscribedForAuthenticatedSessions()
+    {
+        var authentication = YouTubeCookieAuthentication.FromNetscape(
+            ".youtube.com\tTRUE\t/\tTRUE\t2147483647\tSAPISID\ttest-sapisid\n");
+        const string browseJson = """
+            {
+              "header": {
+                "c4TabbedHeaderRenderer": {
+                  "title": "Creator",
+                  "subscribeButton": {
+                    "subscribeButtonRenderer": { "subscribed": true }
+                  }
+                }
+              },
+              "metadata": {
+                "channelMetadataRenderer": {
+                  "externalId": "UC1234567890123456789012"
+                }
+              }
+            }
+            """;
+
+        using var authHttp = new HttpClient(new HomeResponseHandler(browseJson));
+        using var authClient = new YouTubeClient(authHttp, new YouTubeClientOptions { Authentication = authentication });
+        var authChannel = await authClient.Channels.GetAsync("UC1234567890123456789012");
+        Assert.True(authChannel.IsSubscribed);
+
+        using var anonHttp = new HttpClient(new HomeResponseHandler(browseJson));
+        using var anonClient = new YouTubeClient(anonHttp);
+        var anonChannel = await anonClient.Channels.GetAsync("UC1234567890123456789012");
+        Assert.Null(anonChannel.IsSubscribed);
+    }
+
     private sealed class LambdaHandler(Func<HttpRequestMessage, HttpResponseMessage> handler) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
