@@ -15,10 +15,12 @@ internal sealed class AccountHandler(InnerTubeSession session) : IYouTubeAccount
     public async Task SubscribeAsync(ChannelReference channel, CancellationToken cancellationToken)
     {
         session.EnsureAuthenticated();
-        var channelId = await session.ResolveChannelIdAsync(channel, cancellationToken).ConfigureAwait(false);
 
-        // 1. Resolve active profile to confirm account and validate identity snapshot
-        _ = await GetProfileAsync(cancellationToken).ConfigureAwait(false);
+        // 1. Resolve channel ID and active profile concurrently
+        var channelIdTask = session.ResolveChannelIdAsync(channel, cancellationToken);
+        var profileTask = GetProfileAsync(cancellationToken);
+        await Task.WhenAll(channelIdTask, profileTask).ConfigureAwait(false);
+        var channelId = await channelIdTask.ConfigureAwait(false);
 
         // 2. Fetch channel browse response to discover the current action endpoint and request parameters
         using var channelDoc = await session.PostInnerTubeAsync(
@@ -63,10 +65,12 @@ internal sealed class AccountHandler(InnerTubeSession session) : IYouTubeAccount
     public async Task UnsubscribeAsync(ChannelReference channel, CancellationToken cancellationToken)
     {
         session.EnsureAuthenticated();
-        var channelId = await session.ResolveChannelIdAsync(channel, cancellationToken).ConfigureAwait(false);
 
-        // 1. Resolve active profile to confirm account and validate identity snapshot
-        _ = await GetProfileAsync(cancellationToken).ConfigureAwait(false);
+        // 1. Resolve channel ID and active profile concurrently
+        var channelIdTask = session.ResolveChannelIdAsync(channel, cancellationToken);
+        var profileTask = GetProfileAsync(cancellationToken);
+        await Task.WhenAll(channelIdTask, profileTask).ConfigureAwait(false);
+        var channelId = await channelIdTask.ConfigureAwait(false);
 
         // 2. Fetch channel browse response to discover the current action endpoint and request parameters
         using var channelDoc = await session.PostInnerTubeAsync(

@@ -166,16 +166,17 @@ internal sealed class DownloadPipeline
                 var completed = lengths.Sum(length => length.GetValueOrDefault());
                 var total = completed;
                 Report(DownloadState.Downloading, completed, total);
-                var subtitleFiles = options.SubtitleLanguages is not null || options.EmbedSubtitles
-                    ? await DownloadSubtitlesAsync(manifest, work, options.SubtitleLanguages ?? ["*"], token).ConfigureAwait(false)
-                    : Array.Empty<(string Path, string Language)>();
+                var subtitleTask = options.SubtitleLanguages is not null || options.EmbedSubtitles
+                    ? DownloadSubtitlesAsync(manifest, work, options.SubtitleLanguages ?? ["*"], token)
+                    : Task.FromResult<IReadOnlyList<(string Path, string Language)>>(Array.Empty<(string Path, string Language)>());
+                var thumbnailTask = options.WriteThumbnail || options.EmbedThumbnail
+                    ? DownloadThumbnailAsync(video, work, token)
+                    : Task.FromResult<string?>(null);
+                await Task.WhenAll(subtitleTask, thumbnailTask).ConfigureAwait(false);
+                var subtitleFiles = await subtitleTask.ConfigureAwait(false);
                 artifacts.AddRange(subtitleFiles.Select(x => x.Path));
-                string? thumbnail = null;
-                if (options.WriteThumbnail || options.EmbedThumbnail)
-                {
-                    thumbnail = await DownloadThumbnailAsync(video, work, token).ConfigureAwait(false);
-                    if (thumbnail is not null) artifacts.Add(thumbnail);
-                }
+                var thumbnail = await thumbnailTask.ConfigureAwait(false);
+                if (thumbnail is not null) artifacts.Add(thumbnail);
                 if (options.ConflictPolicy == DownloadConflictPolicy.Rename && File.Exists(output))
                     throw new IOException("The reserved output path was created by another process.");
                 string? tempOutput = null;
