@@ -12,7 +12,7 @@ internal sealed class SuggestionsHandler(InnerTubeSession session) : IYouTubeSug
 
         var options = session.Options;
         var url =
-            $"https://suggestqueries-clients6.youtube.com/complete/search?client=firefox&hl={options.Language}&gl={options.Region}&q={Uri.EscapeDataString(query)}&ds=yt";
+            $"https://suggestqueries-clients6.youtube.com/complete/search?client=youtube&hl={Uri.EscapeDataString(options.Language)}&gl={Uri.EscapeDataString(options.Region)}&q={Uri.EscapeDataString(query)}&ds=yt&xhr=t";
 
         using var request = session.CreateRequest(HttpMethod.Get, url);
         request.Headers.TryAddWithoutValidation("User-Agent", InnerTubeSession.DefaultUserAgent);
