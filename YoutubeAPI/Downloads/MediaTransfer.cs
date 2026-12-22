@@ -113,7 +113,11 @@ internal sealed class MediaTransfer(HttpClient http, TimeProvider clock, int ran
         Action<long, long?> progress,
         CancellationToken token)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, stream.Url);
+        using var request = new HttpRequestMessage(HttpMethod.Get, stream.Url)
+        {
+            Version = http.DefaultRequestVersion,
+            VersionPolicy = http.DefaultVersionPolicy
+        };
         if (!string.IsNullOrEmpty(manifest.UserAgent))
             request.Headers.UserAgent.ParseAdd(manifest.UserAgent);
         // Keep small tracks on the same bounded CDN path as large ones.

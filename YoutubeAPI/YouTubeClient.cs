@@ -15,6 +15,12 @@ public interface IYouTubeClient : IDisposable
     ISearchClient Search { get; }
     IAccountClient Account { get; }
     IDownloadsClient Downloads { get; }
+
+    /// <summary>
+    ///     Pre-warms InnerTube bootstrap metadata, network connections, player script, and cipher evaluation
+    ///     in the background so subsequent media resolution requests start with minimal latency.
+    /// </summary>
+    Task WarmupAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
 }
 
 /// <summary>
@@ -96,6 +102,16 @@ public sealed class YouTubeClient : IYouTubeClient
 
     /// <summary>Gets the video and playlist download operations client.</summary>
     public IDownloadsClient Downloads { get; }
+
+    /// <summary>
+    ///     Pre-warms InnerTube bootstrap metadata, network connections, player script, and cipher evaluation
+    ///     so subsequent video playback or download resolution starts with minimal latency.
+    /// </summary>
+    public Task WarmupAsync(CancellationToken cancellationToken = default)
+    {
+        ThrowIfDisposed();
+        return _session.WarmupAsync(cancellationToken);
+    }
 
 
     internal void ThrowIfDisposed()

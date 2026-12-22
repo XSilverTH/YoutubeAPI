@@ -566,6 +566,94 @@ public class SessionTests
         Assert.Equal(2, handler.Count("GET /"));
     }
 
+    [Fact]
+    public async Task WarmupAndPersistentBootstrapCacheReusePlayerJsAcrossClients()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"ytapi-perf-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        var cachePath = Path.Combine(tempDir, "bootstrap.json");
+        try
+        {
+            const string playerJs = """
+                var signatureTimestamp = 20500;
+                var _yt_player = {};
+                (function(g) {
+                    var window = this;
+                    g.P = function(u, b) {
+                        this.params = {};
+                        this.set = function(k, v) { this.params[k] = v; };
+                        this.get = function(k) { return this.params[k]; };
+                    };
+                    fn = function(a, b, c) {
+                        a = new g.P(a, !0);
+                        a.set("alr", "yes");
+                        c && a.set(b, "ok_" + c);
+                        return a;
+                    };
+                })(_yt_player);
+                """;
+
+            var bootstrapFetches = 0;
+            var playerJsFetches = 0;
+            HttpMessageHandler CreateHandler() => new LambdaHandler(request =>
+            {
+                var path = request.RequestUri!.AbsolutePath;
+                if (path == "/")
+                {
+                    Interlocked.Increment(ref bootstrapFetches);
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent(
+                            """<html>"INNERTUBE_API_KEY":"k1","INNERTUBE_CONTEXT_CLIENT_VERSION":"2.20260828.01.00","jsUrl":"/s/player/abc123/base.js"</html>""",
+                            Encoding.UTF8, "text/html")
+                    };
+                }
+
+                if (path == "/s/player/abc123/base.js")
+                {
+                    Interlocked.Increment(ref playerJsFetches);
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent(playerJs, Encoding.UTF8, "application/javascript")
+                    };
+                }
+
+                return new HttpResponseMessage(HttpStatusCode.NotFound);
+            });
+
+            using (var http1 = new HttpClient(CreateHandler()))
+            using (var client1 = new YouTubeClient(http1, new YouTubeClientOptions { BootstrapCacheFilePath = cachePath }))
+            {
+                await client1.WarmupAsync();
+            }
+
+            Assert.Equal(1, bootstrapFetches);
+            Assert.Equal(1, playerJsFetches);
+
+            // Second client with a separate HttpClient (cold in-memory caches) should load both
+            // bootstrap (including PlayerJsUrl) and player JS directly from disk without HTTP fetches.
+            using (var http2 = new HttpClient(CreateHandler()))
+            using (var client2 = new YouTubeClient(http2, new YouTubeClientOptions { BootstrapCacheFilePath = cachePath }))
+            {
+                await client2.WarmupAsync();
+            }
+
+            Assert.Equal(1, bootstrapFetches);
+            Assert.Equal(1, playerJsFetches);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, true);
+        }
+    }
+
+    private sealed class LambdaHandler(Func<HttpRequestMessage, HttpResponseMessage> handler) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(handler(request));
+    }
+
     private sealed class MutableTimeProvider(DateTimeOffset initialUtc) : TimeProvider
     {
         private DateTimeOffset _utcNow = initialUtc;

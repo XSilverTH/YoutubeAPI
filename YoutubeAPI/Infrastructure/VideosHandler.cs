@@ -590,7 +590,7 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
     {
         try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Get,
+            using var request = session.CreateRequest(HttpMethod.Get,
                 $"https://www.youtube.com/watch?v={videoId}&bpctr=9999999999&hl={session.Options.Language}");
             request.Headers.UserAgent.ParseAdd(InnerTubeSession.DefaultUserAgent);
 
@@ -627,7 +627,7 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
         var jsonUrl = baseUrl.Contains('?') ? $"{baseUrl}&fmt=json3" : $"{baseUrl}?fmt=json3";
         try
         {
-            using var req = new HttpRequestMessage(HttpMethod.Get, jsonUrl);
+            using var req = session.CreateRequest(HttpMethod.Get, jsonUrl);
             req.Headers.TryAddWithoutValidation("User-Agent", InnerTubeSession.DefaultUserAgent);
             using var res = await session.HttpClient
                 .SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
@@ -681,7 +681,7 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
         // XML fallback.
         try
         {
-            using var req = new HttpRequestMessage(HttpMethod.Get, baseUrl);
+            using var req = session.CreateRequest(HttpMethod.Get, baseUrl);
             req.Headers.TryAddWithoutValidation("User-Agent", InnerTubeSession.DefaultUserAgent);
             using var res = await session.HttpClient
                 .SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cancellationToken)

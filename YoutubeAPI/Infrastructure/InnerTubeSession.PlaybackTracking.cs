@@ -11,7 +11,7 @@ internal sealed partial class InnerTubeSession
     {
         ThrowIfDisposed();
 
-        using var request = new HttpRequestMessage(HttpMethod.Get, uri);
+        using var request = CreateRequest(HttpMethod.Get, uri);
         request.Headers.TryAddWithoutValidation("User-Agent", DefaultUserAgent);
         request.Headers.TryAddWithoutValidation("Accept", "*/*");
         request.Headers.TryAddWithoutValidation("Accept-Language", _acceptLanguageHeader);

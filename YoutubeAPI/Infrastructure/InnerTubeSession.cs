@@ -38,7 +38,9 @@ internal sealed partial class InnerTubeSession : IDisposable
     private const int MaxRetainedBufferCapacity = 64 * 1024;
     private static readonly TimeSpan BootstrapCacheTtl = TimeSpan.FromMinutes(15);
     private static readonly TimeSpan DefaultPersistentBootstrapCacheTtl = TimeSpan.FromHours(12);
+    private static readonly TimeSpan PersistentPlayerSourceCacheTtl = TimeSpan.FromDays(7);
     private static readonly Lock DiskBootstrapLock = new();
+    private static readonly Lock DiskPlayerSourceLock = new();
     private static readonly TimeSpan ProfileCacheTtl = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan VideoEndpointCacheTtl = TimeSpan.FromSeconds(20);
     private static readonly TimeSpan ChannelIdCacheTtl = TimeSpan.FromMinutes(15);
@@ -59,14 +61,29 @@ internal sealed partial class InnerTubeSession : IDisposable
         PooledConnectionLifetime = TimeSpan.FromMinutes(5),
         PooledConnectionIdleTimeout = TimeSpan.FromSeconds(90),
         MaxConnectionsPerServer = 16,
-        EnableMultipleHttp2Connections = true
+        EnableMultipleHttp2Connections = true,
+        KeepAlivePingPolicy = HttpKeepAlivePingPolicy.WithActiveRequests,
+        KeepAlivePingDelay = TimeSpan.FromSeconds(30),
+        KeepAlivePingTimeout = TimeSpan.FromSeconds(5)
     };
 
     private static readonly SingleflightTtlCache<BootstrapCacheKey, BootstrapInfo> SharedBootstrapCache =
         CreateBootstrapCache();
 
+    private static readonly SingleflightTtlCache<string, PlayerSourceData?> SharedPlayerSourceCache =
+        CreatePlayerSourceCache();
+
+    private static readonly SingleflightTtlCache<string, string> SharedNTokenCache =
+        CreateNTokenCache();
+
     private static readonly ConditionalWeakTable<HttpClient, SingleflightTtlCache<BootstrapCacheKey, BootstrapInfo>>
         TestBootstrapCaches = new();
+
+    private static readonly ConditionalWeakTable<HttpClient, SingleflightTtlCache<string, PlayerSourceData?>>
+        TestPlayerSourceCaches = new();
+
+    private static readonly ConditionalWeakTable<HttpClient, SingleflightTtlCache<string, string>>
+        TestNTokenCaches = new();
 
     private readonly SingleflightTtlCache<BootstrapCacheKey, BootstrapInfo> _bootstrapCache;
     private readonly BootstrapCacheKey _bootstrapKey;
@@ -76,10 +93,8 @@ internal sealed partial class InnerTubeSession : IDisposable
         new(256, ChannelIdCacheTtl, StringComparer.OrdinalIgnoreCase);
     private readonly SingleflightTtlCache<string, Channel> _channelMetadataCache =
         new(32, ChannelMetadataCacheTtl, StringComparer.Ordinal);
-    private readonly SingleflightTtlCache<string, PlayerSourceData?> _playerSourceCache =
-        new(4, PlayerSourceCacheTtl, StringComparer.Ordinal);
-    private readonly SingleflightTtlCache<string, string> _nTokenCache =
-        new(256, PlayerSourceCacheTtl, StringComparer.Ordinal);
+    private readonly SingleflightTtlCache<string, PlayerSourceData?> _playerSourceCache;
+    private readonly SingleflightTtlCache<string, string> _nTokenCache;
 
     private readonly Lock _profileSync = new();
     private Profile? _cachedProfile;
@@ -121,21 +136,63 @@ internal sealed partial class InnerTubeSession : IDisposable
             HttpClient = httpClient;
             _ownsHttpClient = false;
             _bootstrapCache = TestBootstrapCaches.GetValue(httpClient, static _ => CreateBootstrapCache());
+            _playerSourceCache = TestPlayerSourceCaches.GetValue(httpClient, static _ => CreatePlayerSourceCache());
+            _nTokenCache = TestNTokenCaches.GetValue(httpClient, static _ => CreateNTokenCache());
         }
         else
         {
             HttpClient = new HttpClient(SharedSocketsHttpHandler, disposeHandler: false)
             {
-                Timeout = TimeSpan.FromSeconds(30)
+                Timeout = TimeSpan.FromSeconds(30),
+                DefaultRequestVersion = HttpVersion.Version20,
+                DefaultVersionPolicy = HttpVersionPolicy.RequestVersionOrLower
             };
             _ownsHttpClient = true;
             _bootstrapCache = SharedBootstrapCache;
+            _playerSourceCache = SharedPlayerSourceCache;
+            _nTokenCache = SharedNTokenCache;
         }
     }
 
     public YouTubeClientOptions Options { get; }
 
     public HttpClient HttpClient { get; }
+
+    internal HttpRequestMessage CreateRequest(HttpMethod method, string requestUri) =>
+        new(method, requestUri)
+        {
+            Version = HttpClient.DefaultRequestVersion,
+            VersionPolicy = HttpClient.DefaultVersionPolicy
+        };
+
+    internal HttpRequestMessage CreateRequest(HttpMethod method, Uri requestUri) =>
+        new(method, requestUri)
+        {
+            Version = HttpClient.DefaultRequestVersion,
+            VersionPolicy = HttpClient.DefaultVersionPolicy
+        };
+
+    public async Task WarmupAsync(CancellationToken cancellationToken = default)
+    {
+        ThrowIfDisposed();
+        cancellationToken.ThrowIfCancellationRequested();
+
+        try
+        {
+            _ = await GetBootstrapInfoAsync(cancellationToken).ConfigureAwait(false);
+            var playerSource = await GetPlayerSourceDataAsync(null, cancellationToken).ConfigureAwait(false);
+            if (playerSource is not null && JsCipherEvaluator.IsAvailable && playerSource.CanJsDecipher)
+                JsCipherEvaluator.Warmup(playerSource.JsContent);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            // Best-effort warmup; callers should remain resilient when offline or temporarily rate-limited.
+        }
+    }
 
     public void Dispose()
     {
@@ -148,6 +205,12 @@ internal sealed partial class InnerTubeSession : IDisposable
 
     private static SingleflightTtlCache<BootstrapCacheKey, BootstrapInfo> CreateBootstrapCache() =>
         new(32, BootstrapCacheTtl);
+
+    private static SingleflightTtlCache<string, PlayerSourceData?> CreatePlayerSourceCache() =>
+        new(4, PlayerSourceCacheTtl, StringComparer.Ordinal);
+
+    private static SingleflightTtlCache<string, string> CreateNTokenCache() =>
+        new(256, PlayerSourceCacheTtl, StringComparer.Ordinal);
 
     [GeneratedRegex("\"INNERTUBE_API_KEY\"\\s*:\\s*\"([^\"]+)\"|\"innertubeApiKey\"\\s*:\\s*\"([^\"]+)\"")]
     private static partial Regex ApiKeyRegex();
@@ -222,7 +285,7 @@ internal sealed partial class InnerTubeSession : IDisposable
                 string.IsNullOrWhiteSpace(entry.ClientVersion))
                 return null;
 
-            return new BootstrapInfo(entry.ApiKey, entry.ClientVersion, entry.VisitorData);
+            return new BootstrapInfo(entry.ApiKey, entry.ClientVersion, entry.VisitorData, entry.PlayerJsUrl);
         }
     }
 
@@ -254,7 +317,8 @@ internal sealed partial class InnerTubeSession : IDisposable
                 info.ApiKey,
                 info.ClientVersion,
                 info.VisitorData,
-                now);
+                now,
+                info.PlayerJsUrl);
 
             WriteBootstrapEntriesAtomically(cachePath, entries);
         }
@@ -339,7 +403,7 @@ internal sealed partial class InnerTubeSession : IDisposable
     private async Task<(BootstrapInfo Value, bool ShouldCache)> FetchBootstrapInfoAsync(
         CancellationToken cancellationToken)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, $"{BaseYouTubeUrl}/?hl={Options.Language}");
+        using var request = CreateRequest(HttpMethod.Get, $"{BaseYouTubeUrl}/?hl={Options.Language}");
         request.Headers.TryAddWithoutValidation("User-Agent", DefaultUserAgent);
         request.Headers.TryAddWithoutValidation("Cookie", BuildCookieHeader(request.RequestUri!));
 
@@ -720,7 +784,15 @@ internal sealed partial class InnerTubeSession : IDisposable
             !fullUri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
             return null;
 
-        using var request = new HttpRequestMessage(HttpMethod.Get, fullUri);
+        var fullUrl = fullUri.ToString();
+        if (TryLoadPersistedPlayerSource(fullUrl) is { } persistedJs)
+        {
+            var persistedParsed = PlayerSource.Parse(persistedJs);
+            return new PlayerSourceData(fullUrl, persistedJs, persistedParsed.CipherManifest,
+                JsCipherEvaluator.CanDecipher(persistedJs));
+        }
+
+        using var request = CreateRequest(HttpMethod.Get, fullUri);
         request.Headers.TryAddWithoutValidation("User-Agent", DefaultUserAgent);
 
         using var response = await HttpClient
@@ -734,18 +806,105 @@ internal sealed partial class InnerTubeSession : IDisposable
             return null;
 
         var parsed = PlayerSource.Parse(jsContent);
-        return new PlayerSourceData(fullUri.ToString(), jsContent, parsed.CipherManifest);
+        var canJsDecipher = JsCipherEvaluator.CanDecipher(jsContent);
+        var data = new PlayerSourceData(fullUrl, jsContent, parsed.CipherManifest, canJsDecipher);
+        if (HasSupportedCipherSolver(data))
+            PersistPlayerSource(fullUrl, jsContent);
+        return data;
+    }
+
+    private string? GetPlayerSourceCacheFilePath()
+    {
+        var bootstrapPath = Options.BootstrapCacheFilePath;
+        return string.IsNullOrWhiteSpace(bootstrapPath) ? null : $"{bootstrapPath}.player.json";
+    }
+
+    private string? TryLoadPersistedPlayerSource(string playerUrl)
+    {
+        var cachePath = GetPlayerSourceCacheFilePath();
+        if (string.IsNullOrWhiteSpace(cachePath))
+            return null;
+
+        var now = Options.TimeProvider.GetUtcNow();
+        lock (DiskPlayerSourceLock)
+        {
+            try
+            {
+                if (!File.Exists(cachePath))
+                    return null;
+
+                using var stream = new FileStream(cachePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+                var entry = JsonSerializer.Deserialize(
+                    stream,
+                    BootstrapCacheJsonContext.Default.PersistedPlayerSourceEntry);
+                if (entry is null ||
+                    !string.Equals(entry.PlayerUrl, playerUrl, StringComparison.Ordinal) ||
+                    string.IsNullOrWhiteSpace(entry.JsContent) ||
+                    now - entry.CachedAtUtc >= PersistentPlayerSourceCacheTtl)
+                    return null;
+
+                return entry.JsContent;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+    }
+
+    private void PersistPlayerSource(string playerUrl, string jsContent)
+    {
+        var cachePath = GetPlayerSourceCacheFilePath();
+        if (string.IsNullOrWhiteSpace(cachePath))
+            return;
+
+        var entry = new PersistedPlayerSourceEntry(playerUrl, jsContent, Options.TimeProvider.GetUtcNow());
+        lock (DiskPlayerSourceLock)
+        {
+            try
+            {
+                var directory = Path.GetDirectoryName(cachePath);
+                if (!string.IsNullOrEmpty(directory))
+                    Directory.CreateDirectory(directory);
+
+                var tempPath = Path.Combine(
+                    directory ?? Directory.GetCurrentDirectory(),
+                    $".{Path.GetFileName(cachePath)}.{Guid.NewGuid():N}.tmp");
+                try
+                {
+                    using (var writeStream = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    {
+                        JsonSerializer.Serialize(
+                            writeStream,
+                            entry,
+                            BootstrapCacheJsonContext.Default.PersistedPlayerSourceEntry);
+                        writeStream.Flush(true);
+                    }
+
+                    File.Move(tempPath, cachePath, true);
+                }
+                finally
+                {
+                    if (File.Exists(tempPath))
+                        File.Delete(tempPath);
+                }
+            }
+            catch
+            {
+                // Best-effort persistent cache; never fail YouTube requests on disk cache I/O errors.
+            }
+        }
     }
 
     private static bool HasSupportedCipherSolver(PlayerSourceData data)
     {
-        return (JsCipherEvaluator.IsAvailable && JsCipherEvaluator.CanDecipher(data.JsContent)) ||
+        return (JsCipherEvaluator.IsAvailable && data.CanJsDecipher) ||
                data.CipherManifest is { Operations.Count: > 0 };
     }
 
     private async Task<string?> TryExtractJsUrlFromPageAsync(string url, CancellationToken cancellationToken)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        using var request = CreateRequest(HttpMethod.Get, url);
         request.Headers.TryAddWithoutValidation("User-Agent", DefaultUserAgent);
         request.Headers.TryAddWithoutValidation("Cookie", BuildCookieHeader(request.RequestUri!));
 
@@ -840,10 +999,8 @@ internal sealed partial class InnerTubeSession : IDisposable
                 writer.Flush();
             }
 
-            request = new HttpRequestMessage(HttpMethod.Post, url)
-            {
-                Content = new ReadOnlyMemoryContent(bufferWriter.WrittenMemory)
-            };
+            request = CreateRequest(HttpMethod.Post, url);
+            request.Content = new ReadOnlyMemoryContent(bufferWriter.WrittenMemory);
             request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json") { CharSet = "utf-8" };
 
             ApplyHeaders(request, bootstrap, clientContext);
@@ -1196,7 +1353,7 @@ internal sealed partial class InnerTubeSession : IDisposable
         var path = reference.Value.StartsWith('@')
             ? $"/{Uri.EscapeDataString(reference.Value)}"
             : $"/c/{Uri.EscapeDataString(reference.Value)}";
-        using var request = new HttpRequestMessage(HttpMethod.Get,
+        using var request = CreateRequest(HttpMethod.Get,
             $"{BaseYouTubeUrl}{path}?hl={Uri.EscapeDataString(Options.Language)}");
         request.Headers.TryAddWithoutValidation("User-Agent", DefaultUserAgent);
         request.Headers.TryAddWithoutValidation("Accept-Language", $"{Options.Language}-{Options.Region}");
@@ -1466,13 +1623,24 @@ internal sealed partial class InnerTubeSession : IDisposable
 
 internal sealed record BootstrapInfo(string ApiKey, string ClientVersion, string? VisitorData, string? PlayerJsUrl = null);
 
-internal sealed record PlayerSourceData(string PlayerUrl, string JsContent, CipherManifest? CipherManifest);
+internal sealed record PlayerSourceData(
+    string PlayerUrl,
+    string JsContent,
+    CipherManifest? CipherManifest,
+    bool CanJsDecipher = false);
 
 internal sealed record PersistedBootstrapEntry(
     string ApiKey,
     string ClientVersion,
     string? VisitorData,
+    DateTimeOffset CachedAtUtc,
+    string? PlayerJsUrl = null);
+
+internal sealed record PersistedPlayerSourceEntry(
+    string PlayerUrl,
+    string JsContent,
     DateTimeOffset CachedAtUtc);
 
 [JsonSerializable(typeof(Dictionary<string, PersistedBootstrapEntry>))]
+[JsonSerializable(typeof(PersistedPlayerSourceEntry))]
 internal sealed partial class BootstrapCacheJsonContext : JsonSerializerContext;
