@@ -326,6 +326,41 @@ public class CipherTests
         Assert.Equal(("sig_s1", "solved_n1"), Assert.Single(results));
     }
 
+    [Fact]
+    public void JsCipherEvaluatorPersistentWorkerSolvesRepeatedBatchesAfterWarmup()
+    {
+        if (!JsCipherEvaluator.IsAvailable) return;
+        const string sampleJs = """
+            var _yt_player = {};
+            (function(g) {
+                var window = this;
+                g.PW = function(u, b) {
+                    const n = /[?&]n=([^&]+)/.exec(u);
+                    this.params = n ? { n: decodeURIComponent(n[1]) } : {};
+                    if (this.params["n"]) this.params["n"] = "warmN_" + this.params["n"];
+                    this.set = function(k, v) { this.params[k] = v; };
+                    this.get = function(k) { return this.params[k]; };
+                };
+                pw = function(a, b = "", c = "") {
+                    a = new g.PW(a, !0);
+                    a.set("alr", "yes");
+                    c && a.set(b, "warmS_" + c);
+                    return a;
+                };
+            })(_yt_player);
+            """;
+
+        JsCipherEvaluator.Warmup(sampleJs);
+
+        var first = JsCipherEvaluator.DecipherBatch(sampleJs, [("sigA", "nA"), ("sigB", "nA")]);
+        var second = JsCipherEvaluator.DecipherBatch(sampleJs, [("sigC", "nB"), ("sigA", "nA")]);
+
+        Assert.Equal(("warmS_sigA", "warmN_nA"), first[0]);
+        Assert.Equal(("warmS_sigB", "warmN_nA"), first[1]);
+        Assert.Equal(("warmS_sigC", "warmN_nB"), second[0]);
+        Assert.Equal(("warmS_sigA", "warmN_nA"), second[1]);
+    }
+
     private static bool IsEngineOnPath(string engine)
     {
         try

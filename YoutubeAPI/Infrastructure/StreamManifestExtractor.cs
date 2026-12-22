@@ -639,8 +639,9 @@ internal static partial class StreamManifestExtractor
             return;
         }
 
-        var batchItems = new List<(string? RawSig, string? RawN)>();
-        var batchEntryIndices = new List<int>();
+        var uniqueBatchItems = new List<(string? RawSig, string? RawN)>();
+        var uniqueBatchLookup = new Dictionary<(string RawSig, string RawN), int>();
+        var entryToBatchIndex = new Dictionary<int, int>();
 
         for (var i = 0; i < formats.Count; i++)
         {
@@ -660,22 +661,31 @@ internal static partial class StreamManifestExtractor
 
             if ((needsSig || needsN) && playerSource != null)
             {
-                batchItems.Add((entry.RawSig, needsN ? rawN : null));
-                batchEntryIndices.Add(i);
+                var sigKey = entry.RawSig ?? string.Empty;
+                var nKey = needsN ? rawN! : string.Empty;
+                var dedupKey = (sigKey, nKey);
+                if (!uniqueBatchLookup.TryGetValue(dedupKey, out var batchIdx))
+                {
+                    batchIdx = uniqueBatchItems.Count;
+                    uniqueBatchLookup[dedupKey] = batchIdx;
+                    uniqueBatchItems.Add((entry.RawSig, needsN ? rawN : null));
+                }
+
+                entryToBatchIndex[i] = batchIdx;
             }
         }
 
         IReadOnlyList<(string? DecipheredSig, string? DecipheredN)>? solvedBatch = null;
-        if (batchItems.Count > 0 && playerSource != null && JsCipherEvaluator.IsAvailable)
+        if (uniqueBatchItems.Count > 0 && playerSource != null && JsCipherEvaluator.IsAvailable)
         {
-            solvedBatch = JsCipherEvaluator.DecipherBatch(playerSource.JsContent, batchItems);
+            solvedBatch = JsCipherEvaluator.DecipherBatch(playerSource.JsContent, uniqueBatchItems);
         }
 
         var batchLookup = new Dictionary<int, (string? DecipheredSig, string? DecipheredN)>();
-        for (var b = 0; b < batchEntryIndices.Count; b++)
+        foreach (var (entryIdx, batchIdx) in entryToBatchIndex)
         {
-            if (solvedBatch != null && b < solvedBatch.Count)
-                batchLookup[batchEntryIndices[b]] = solvedBatch[b];
+            if (solvedBatch != null && batchIdx < solvedBatch.Count)
+                batchLookup[entryIdx] = solvedBatch[batchIdx];
         }
 
         for (var i = 0; i < formats.Count; i++)
