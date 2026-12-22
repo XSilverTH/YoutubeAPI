@@ -6,6 +6,7 @@ using YoutubeAPI.Downloads;
 using YoutubeAPI.Exceptions;
 using YoutubeAPI.Models.Enums;
 using YoutubeAPI.Models.Playlists;
+using YoutubeAPI.Models.Posts;
 using YoutubeAPI.Models.ValueTypes;
 using YoutubeAPI.Models.Videos;
 
@@ -41,8 +42,16 @@ internal static class AutoMode
     {
         BrowseVideos,
         BrowsePlaylists,
+        BrowsePosts,
         Subscribe,
         Unsubscribe,
+        Leave
+    }
+
+    private enum PostAction
+    {
+        ViewComments,
+        InspectChannel,
         Leave
     }
 
@@ -93,6 +102,9 @@ internal static class AutoMode
 
             case AutoTarget.Channel channel:
                 return await RunChannelFlowAsync(client, channel.Reference, global, config, console, output, canGoBack: false, token);
+
+            case AutoTarget.Post post:
+                return await RunPostFlowAsync(client, post.Id, global, config, console, output, canGoBack: false, token);
 
             default:
                 throw new InvalidOperationException("Unsupported target classification.");
@@ -297,6 +309,7 @@ internal static class AutoMode
                 .UseConverter(FormatChoice);
             prompt.AddChoice(new(ChannelAction.BrowseVideos, "Browse recent videos"));
             prompt.AddChoice(new(ChannelAction.BrowsePlaylists, "Browse playlists"));
+            prompt.AddChoice(new(ChannelAction.BrowsePosts, "Browse posts"));
             prompt.AddChoice(new(ChannelAction.Subscribe, "Subscribe"));
             prompt.AddChoice(new(ChannelAction.Unsubscribe, "Unsubscribe"));
             prompt.AddChoice(new(ChannelAction.Leave, canGoBack ? "Back" : "Exit"));
@@ -316,6 +329,12 @@ internal static class AutoMode
                         exitCode = playlistExit;
                     break;
 
+                case ChannelAction.BrowsePosts:
+                    var postExit = await BrowseChannelPostsAsync(client, ChannelReference.FromId(channel.Id), global, config, console, output, token);
+                    if (postExit != 0)
+                        exitCode = postExit;
+                    break;
+
                 case ChannelAction.Subscribe:
                     await TryMutateAsync(console, global, output, "Subscribing…",
                         ct => client.Channels.SubscribeAsync(ChannelReference.FromId(channel.Id), ct),
@@ -332,6 +351,115 @@ internal static class AutoMode
                     return exitCode;
             }
         }
+    }
+
+    private static async Task<int> RunPostFlowAsync(
+        YouTubeClient client,
+        PostId postId,
+        GlobalOptions global,
+        CliConfig config,
+        IAnsiConsole console,
+        TextWriter output,
+        bool canGoBack,
+        CancellationToken token)
+    {
+        var post = await RunWithStatusAsync(console, global, "Fetching post details…",
+            ct => client.Posts.GetAsync(postId, ct), token);
+
+        output.WriteLine();
+        TableFormatter.RenderPost(post, output);
+        output.WriteLine();
+
+        var exitCode = 0;
+        while (true)
+        {
+            var prompt = new SelectionPrompt<DownloadPrompt.Choice<PostAction>>()
+                .Title($"Post by {Escape(post.Author.Title)}")
+                .UseConverter(FormatChoice);
+            prompt.AddChoice(new(PostAction.ViewComments, "View comments"));
+            prompt.AddChoice(new(PostAction.InspectChannel, $"Inspect channel ({post.Author.Title})"));
+            prompt.AddChoice(new(PostAction.Leave, canGoBack ? "Back" : "Exit"));
+
+            var selected = (await console.PromptAsync(prompt, token)).Value;
+            switch (selected)
+            {
+                case PostAction.ViewComments:
+                    await ShowPostCommentsAsync(client, post.Id, global, console, output, token);
+                    break;
+
+                case PostAction.InspectChannel:
+                    var channelExit = await RunChannelFlowAsync(
+                        client,
+                        ChannelReference.FromId(post.Author.Id),
+                        global,
+                        config,
+                        console,
+                        output,
+                        canGoBack: true,
+                        token);
+                    if (channelExit != 0)
+                        exitCode = channelExit;
+                    break;
+
+                case PostAction.Leave:
+                    return exitCode;
+            }
+        }
+    }
+
+    private static async Task ShowPostCommentsAsync(
+        YouTubeClient client,
+        PostId postId,
+        GlobalOptions global,
+        IAnsiConsole console,
+        TextWriter output,
+        CancellationToken token)
+    {
+        try
+        {
+            var page = await RunWithStatusAsync(console, global, "Fetching post comments…",
+                ct => client.Posts.GetCommentsPageAsync(postId, CommentSort.Top, ct), token);
+            output.WriteLine();
+            if (page.Items.Count == 0)
+                output.WriteLine("No comments found.");
+            else
+                TableFormatter.RenderCommentThreads(page.Items, null, output);
+            output.WriteLine();
+        }
+        catch (YouTubeException ex)
+        {
+            Ansi.WriteError(ex.Message);
+        }
+    }
+
+    private static async Task<int> BrowseChannelPostsAsync(
+        YouTubeClient client,
+        ChannelReference channelRef,
+        GlobalOptions global,
+        CliConfig config,
+        IAnsiConsole console,
+        TextWriter output,
+        CancellationToken token)
+    {
+        var chosen = await BrowseSelectionAsync<Post, PostId>(
+            console,
+            global,
+            output,
+            "Fetching channel posts…",
+            async ct => (await client.Channels.GetPostsPageAsync(channelRef, ct)).Items,
+            "No posts found on this channel.",
+            "Select a post to inspect:",
+            post =>
+            {
+                var preview = string.IsNullOrWhiteSpace(post.Text) ? "(no text)" : post.Text;
+                if (preview.Length > 70) preview = preview[..67] + "...";
+                return (post.Id, $"{preview} ({post.PublishedText}) [{post.Id.Value}]");
+            },
+            token);
+
+        return chosen is { } postId
+            ? await RunPostFlowAsync(client, postId, global, config, console, output, canGoBack: true, token)
+            : 0;
     }
 
     private static async Task ShowTranscriptAsync(

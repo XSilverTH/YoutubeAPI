@@ -16,7 +16,7 @@ internal static class ChannelCommands
 {
     internal static Command Build(OptionDefinitions defs)
     {
-        var channel = new Command("channel", "Channel metadata, videos, and playlist operations.");
+        var channel = new Command("channel", "Channel metadata, videos, playlists, and posts operations.");
         var info = new Command("info", "Retrieve full channel metadata.");
         var infoArg = new Argument<string>("channel") { Description = "Channel ID, handle, or URL." };
         info.Arguments.Add(infoArg);
@@ -38,6 +38,13 @@ internal static class ChannelCommands
         PaginationOptions.AddTo(playlists);
         SetNetworkAction(playlists, defs, (parse, globals, ct) => RunPlaylists(parse, globals, playlistsArg, ct));
         channel.Subcommands.Add(playlists);
+
+        var posts = new Command("posts", "Retrieve posts published by a channel.");
+        var postsArg = new Argument<string?>("channel") { Arity = ArgumentArity.ZeroOrOne, Description = "Channel ID, handle, or URL." };
+        posts.Arguments.Add(postsArg);
+        PaginationOptions.AddTo(posts);
+        SetNetworkAction(posts, defs, (parse, globals, ct) => RunPosts(parse, globals, postsArg, ct));
+        channel.Subcommands.Add(posts);
 
         AddMutation(channel, defs, "subscribe", true);
         AddMutation(channel, defs, "unsubscribe", false);
@@ -110,6 +117,32 @@ internal static class ChannelCommands
             (cont, token) => client.Channels.GetPlaylistsPageAsync(cont, token), continuation,
             CliJsonContext.Default.PageEnvelopePlaylistSummary, CliJsonContext.Default.PlaylistSummary,
             TableFormatter.RenderPlaylists, cont => cont.Export(), ct);
+        return 0;
+    }
+
+    private static async Task<int> RunPosts(ParseResult result, GlobalOptions globals, Argument<string?> arg, CancellationToken ct)
+    {
+        var pagination = PaginationOptions.Parse(result);
+        var hasChannel = result.GetResult(arg) is { Implicit: false } && !string.IsNullOrWhiteSpace(result.GetValue(arg));
+        ChannelPostsContinuation? continuation = null;
+        ChannelReference? channelRef = null;
+        if (pagination.HasExplicitContinuation)
+        {
+            if (hasChannel) throw new ArgumentException("Channel reference cannot be specified when resuming with a continuation token.");
+            continuation = ChannelPostsContinuation.Import(pagination.Continuation!);
+        }
+        else
+        {
+            var raw = result.GetValue(arg);
+            if (string.IsNullOrWhiteSpace(raw)) throw new ArgumentException("Channel reference is required when not resuming with a continuation token.");
+            channelRef = ChannelReference.Parse(raw);
+        }
+        using var client = CreateClient(globals);
+        await OutputFormatter.ExecuteCollectionAsync(globals, pagination,
+            token => client.Channels.GetPostsPageAsync(channelRef!.Value, token),
+            (cont, token) => client.Channels.GetPostsPageAsync(cont, token), continuation,
+            CliJsonContext.Default.PageEnvelopePost, CliJsonContext.Default.Post,
+            TableFormatter.RenderPosts, cont => cont.Export(), ct);
         return 0;
     }
 

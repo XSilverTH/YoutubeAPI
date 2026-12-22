@@ -2,6 +2,7 @@ using YoutubeAPI.Models.Channels;
 using YoutubeAPI.Models.Comments;
 using YoutubeAPI.Models.Feeds;
 using YoutubeAPI.Models.Playlists;
+using YoutubeAPI.Models.Posts;
 using YoutubeAPI.Models.Search;
 using YoutubeAPI.Models.Videos;
 using YoutubeAPI.Models.Continuations;
@@ -82,6 +83,33 @@ internal static class ModelBinding
                 break;
             case PlaylistFeedItem playlistFeed:
                 Attach(owner, playlistFeed.Playlist);
+                break;
+            case PostFeedItem postFeed:
+                Attach(owner, postFeed.Post);
+                break;
+            case Post post:
+                post.Owner = new ModelState<YouTubeClient?>(owner);
+                Attach(owner, post.Author);
+                switch (post.Attachment)
+                {
+                    case PollPostAttachment poll:
+                        foreach (var choice in poll.Choices)
+                            choice.Owner = new ModelState<YouTubeClient?>(owner);
+                        break;
+                    case QuizPostAttachment quiz:
+                        foreach (var choice in quiz.Choices)
+                            choice.Owner = new ModelState<YouTubeClient?>(owner);
+                        break;
+                    case VideoPostAttachment videoAttachment:
+                        Attach(owner, videoAttachment.Video);
+                        break;
+                    case PlaylistPostAttachment playlistAttachment:
+                        Attach(owner, playlistAttachment.Playlist);
+                        break;
+                    case SharedPostAttachment sharedAttachment:
+                        Attach(owner, sharedAttachment.OriginalPost);
+                        break;
+                }
                 break;
             case HistoryEntry history:
                 Attach(owner, history.Item);

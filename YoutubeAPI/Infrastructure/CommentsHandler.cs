@@ -75,11 +75,12 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
         ArgumentNullException.ThrowIfNull(continuation);
 
         using var doc = await session.PostInnerTubeAsync(
-            "next",
+            continuation.Endpoint,
             writer => { writer.WriteString("continuation", continuation.Token); },
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
-        return ModelBinding.AttachPage(session.Owner, ParseCommentRepliesResponse(doc.RootElement, continuation.Target));
+        return ModelBinding.AttachPage(session.Owner,
+            ParseCommentRepliesResponse(doc.RootElement, continuation.Target, continuation.Endpoint));
     }
 
     public async Task<string> TranslateAsync(
@@ -597,6 +598,20 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
         string? videoId,
         CommentSort sort)
     {
+        var (threads, continuationToken, trackingParams) =
+            ParseCommentThreadsCore(root, CommentRepliesContinuation.DefaultEndpoint);
+
+        CommentThreadsContinuation? next = null;
+        if (!string.IsNullOrEmpty(continuationToken))
+            next = new CommentThreadsContinuation(continuationToken, videoId, sort, trackingParams);
+
+        return new Page<CommentThread, CommentThreadsContinuation>(threads, next);
+    }
+
+    internal static (List<CommentThread> Threads, string? ContinuationToken, string? TrackingParams) ParseCommentThreadsCore(
+        JsonElement root,
+        string repliesEndpoint)
+    {
         var entityMap = BuildEntityMap(root);
         var threads = new List<CommentThread>();
         string? continuationToken = null;
@@ -623,26 +638,24 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
                     }
 
                     if (!item.TryGetProperty("commentThreadRenderer", out var ctr)) continue;
-                    var thread = ParseCommentThread(ctr, entityMap);
+                    var thread = ParseCommentThread(ctr, entityMap, repliesEndpoint);
                     if (thread != null) threads.Add(thread);
                 }
             }
 
-        CommentThreadsContinuation? next = null;
-        if (!string.IsNullOrEmpty(continuationToken))
-            next = new CommentThreadsContinuation(continuationToken, videoId, sort, trackingParams);
-
-        return new Page<CommentThread, CommentThreadsContinuation>(threads, next);
+        return (threads, continuationToken, trackingParams);
     }
 
     internal static Page<Comment, CommentRepliesContinuation> ParseCommentRepliesResponse(
         JsonElement root,
-        string? target)
+        string? target,
+        string endpoint = CommentRepliesContinuation.DefaultEndpoint)
     {
         var entityMap = BuildEntityMap(root);
         var replies = new List<Comment>();
         string? continuationToken = null;
         string? trackingParams = null;
+        string? nextEndpoint = null;
 
         if (root.TryGetProperty("onResponseReceivedEndpoints", out var endpoints) &&
             endpoints.ValueKind == JsonValueKind.Array)
@@ -661,6 +674,7 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
                     {
                         continuationToken = tok;
                         trackingParams = trk;
+                        nextEndpoint = ExtractContinuationEndpoint(item) ?? endpoint;
                         continue;
                     }
 
@@ -681,12 +695,15 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
 
         CommentRepliesContinuation? next = null;
         if (!string.IsNullOrEmpty(continuationToken))
-            next = new CommentRepliesContinuation(continuationToken, target, trackingParams);
+            next = new CommentRepliesContinuation(continuationToken, target, trackingParams, nextEndpoint ?? endpoint);
 
         return new Page<Comment, CommentRepliesContinuation>(replies, next);
     }
 
-    private static CommentThread? ParseCommentThread(JsonElement ctr, Dictionary<string, JsonElement> entityMap)
+    private static CommentThread? ParseCommentThread(
+        JsonElement ctr,
+        Dictionary<string, JsonElement> entityMap,
+        string repliesEndpoint = CommentRepliesContinuation.DefaultEndpoint)
     {
         Comment? topLevel = null;
 
@@ -722,7 +739,8 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
             var (tok, trk) = rcItem.ExtractContinuation();
             if (!string.IsNullOrEmpty(tok))
             {
-                nextReplies = new CommentRepliesContinuation(tok, topLevel.Id.Value, trk);
+                var replyEndpoint = ExtractContinuationEndpoint(rcItem) ?? repliesEndpoint;
+                nextReplies = new CommentRepliesContinuation(tok, topLevel.Id.Value, trk, replyEndpoint);
             }
             else if (rcItem.TryGetProperty("commentRenderer", out var replyCr))
             {
@@ -739,6 +757,34 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
         }
 
         return new CommentThread(topLevel, replyCount, initialReplies, nextReplies);
+    }
+
+    private static string? ExtractContinuationEndpoint(JsonElement element)
+    {
+        if (element.ValueKind != JsonValueKind.Object)
+            return null;
+
+        var endpoint = element.TryGetProperty("continuationItemRenderer", out var cir)
+            ? cir.GetPropertyOrDefault("continuationEndpoint")
+            : element.GetPropertyOrDefault("continuationEndpoint");
+
+        var apiUrl = endpoint
+            .GetPropertyOrDefault("commandMetadata")
+            .GetPropertyOrDefault("webCommandMetadata")
+            .TryGetProperty("apiUrl", out var apiUrlEl) && apiUrlEl.ValueKind == JsonValueKind.String
+            ? apiUrlEl.GetString()
+            : null;
+
+        if (string.IsNullOrWhiteSpace(apiUrl))
+            return null;
+
+        if (apiUrl.EndsWith("/browse", StringComparison.OrdinalIgnoreCase))
+            return CommentRepliesContinuation.BrowseEndpoint;
+
+        if (apiUrl.EndsWith("/next", StringComparison.OrdinalIgnoreCase))
+            return CommentRepliesContinuation.DefaultEndpoint;
+
+        return null;
     }
 
     private static Comment? ParseCommentFromRenderer(JsonElement cr)

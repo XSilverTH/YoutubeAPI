@@ -1,9 +1,11 @@
 using System.Text.Json.Serialization;
 using YoutubeAPI.Infrastructure;
 using YoutubeAPI.Models.Common;
+using YoutubeAPI.Models.Continuations;
 using YoutubeAPI.Models.Enums;
 using YoutubeAPI.Models.ValueTypes;
 using YoutubeAPI.Models.Playlists;
+using YoutubeAPI.Models.Posts;
 using YoutubeAPI.Models.Videos;
 
 namespace YoutubeAPI.Models.Channels;
@@ -46,6 +48,12 @@ public sealed record Channel(
 
     public IAsyncEnumerable<PlaylistSummary> GetPlaylistsAsync(CancellationToken cancellationToken = default) =>
         Owner.RequireClient().Channels.GetPlaylistsAsync(ChannelReference.FromId(Id), cancellationToken);
+
+    public Task<Page<Post, ChannelPostsContinuation>> GetPostsPageAsync(CancellationToken cancellationToken = default) =>
+        Owner.RequireClient().Channels.GetPostsPageAsync(ChannelReference.FromId(Id), cancellationToken);
+
+    public IAsyncEnumerable<Post> GetPostsAsync(CancellationToken cancellationToken = default) =>
+        Owner.RequireClient().Channels.GetPostsAsync(ChannelReference.FromId(Id), cancellationToken);
 
     public Task SubscribeAsync(CancellationToken cancellationToken = default) =>
         Owner.RequireClient().Channels.SubscribeAsync(ChannelReference.FromId(Id), cancellationToken);

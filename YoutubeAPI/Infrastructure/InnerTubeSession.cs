@@ -45,6 +45,7 @@ internal sealed partial class InnerTubeSession : IDisposable
     private static readonly TimeSpan VideoEndpointCacheTtl = TimeSpan.FromSeconds(20);
     private static readonly TimeSpan ChannelIdCacheTtl = TimeSpan.FromMinutes(15);
     private static readonly TimeSpan ChannelMetadataCacheTtl = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan PostDetailParamsCacheTtl = TimeSpan.FromMinutes(30);
     private static readonly TimeSpan PlayerSourceCacheTtl = TimeSpan.FromMinutes(30);
 
     private static readonly JsonWriterOptions RelaxedJsonWriterOptions =
@@ -105,6 +106,8 @@ internal sealed partial class InnerTubeSession : IDisposable
         new(256, ChannelIdCacheTtl, StringComparer.OrdinalIgnoreCase);
     private readonly SingleflightTtlCache<string, Channel> _channelMetadataCache =
         new(32, ChannelMetadataCacheTtl, StringComparer.Ordinal);
+    private readonly SingleflightTtlCache<string, string> _postDetailParamsCache =
+        new(256, PostDetailParamsCacheTtl, StringComparer.Ordinal);
     private readonly SingleflightTtlCache<string, PlayerSourceData?> _playerSourceCache;
     private readonly SingleflightTtlCache<string, string> _nTokenCache;
 
@@ -1450,6 +1453,30 @@ internal sealed partial class InnerTubeSession : IDisposable
     {
         _channelMetadataCache.Set(channel.Id.Value, channel, Options.TimeProvider);
         TryCacheChannelId(channel.Handle, channel.Id);
+    }
+
+    public Task<string> GetOrResolvePostDetailParamsAsync(
+        PostId postId,
+        Func<Task<string>> resolver,
+        CancellationToken cancellationToken)
+    {
+        return _postDetailParamsCache.GetOrAddAsync(
+            postId.Value,
+            Options.TimeProvider,
+            async () =>
+            {
+                var resolved = await resolver().ConfigureAwait(false);
+                return (resolved, !string.IsNullOrWhiteSpace(resolved));
+            },
+            cancellationToken);
+    }
+
+    public void TryCachePostDetailParams(PostId postId, string? detailParams)
+    {
+        if (string.IsNullOrWhiteSpace(postId.Value) || string.IsNullOrWhiteSpace(detailParams))
+            return;
+
+        _postDetailParamsCache.Set(postId.Value, detailParams, Options.TimeProvider);
     }
 
     private async Task<ChannelId> ResolveChannelIdFromHtmlAsync(

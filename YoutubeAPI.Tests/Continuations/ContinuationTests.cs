@@ -96,6 +96,47 @@ public sealed class ContinuationTests
         Assert.Equal(original.Token, imported.Token);
         Assert.Equal(original.Target, imported.Target);
         Assert.Equal(original.TrackingParams, imported.TrackingParams);
+        Assert.Equal(CommentRepliesContinuation.DefaultEndpoint, imported.Endpoint);
+    }
+
+    [Fact]
+    public void CommentRepliesContinuationRoundtripPreservesBrowseEndpoint()
+    {
+        var original = new CommentRepliesContinuation("token_cr_post", "Ugx12345", "tp_cr_post",
+            CommentRepliesContinuation.BrowseEndpoint);
+        var exported = original.Export();
+
+        var imported = CommentRepliesContinuation.Import(exported);
+        Assert.Equal(original.Token, imported.Token);
+        Assert.Equal(original.Target, imported.Target);
+        Assert.Equal(original.TrackingParams, imported.TrackingParams);
+        Assert.Equal(CommentRepliesContinuation.BrowseEndpoint, imported.Endpoint);
+    }
+
+    [Fact]
+    public void ChannelPostsContinuationRoundtripPreservesState()
+    {
+        var original = new ChannelPostsContinuation("token_chan_posts", "UCBR8-60-B28hp2BmDPdntcQ", "tp_posts");
+        var exported = original.Export();
+
+        var imported = ChannelPostsContinuation.Import(exported);
+        Assert.Equal(original.Token, imported.Token);
+        Assert.Equal(original.Channel, imported.Channel);
+        Assert.Equal(original.TrackingParams, imported.TrackingParams);
+    }
+
+    [Fact]
+    public void PostCommentThreadsContinuationRoundtripPreservesState()
+    {
+        var original = new PostCommentThreadsContinuation(
+            "token_post_ct", "UgkxT0a0T21vYy_jy3BadYWSBsAiMBmZkKCh", CommentSort.Newest, "tp_pct");
+        var exported = original.Export();
+
+        var imported = PostCommentThreadsContinuation.Import(exported);
+        Assert.Equal(original.Token, imported.Token);
+        Assert.Equal(original.PostId, imported.PostId);
+        Assert.Equal(original.Sort, imported.Sort);
+        Assert.Equal(original.TrackingParams, imported.TrackingParams);
     }
 
     [Fact]
@@ -162,6 +203,10 @@ public sealed class ContinuationTests
 
         // Trying to import search token as ChannelVideos continuation must fail
         Assert.Throws<FormatException>(() => ChannelVideosContinuation.Import(searchExported));
+
+        // Trying to import search token as ChannelPosts or PostCommentThreads continuation must fail
+        Assert.Throws<FormatException>(() => ChannelPostsContinuation.Import(searchExported));
+        Assert.Throws<FormatException>(() => PostCommentThreadsContinuation.Import(searchExported));
     }
 
     [Theory]

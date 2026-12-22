@@ -5,14 +5,16 @@ using YoutubeAPI.Models.Common;
 using YoutubeAPI.Models.Continuations;
 using YoutubeAPI.Models.Enums;
 using YoutubeAPI.Models.Playlists;
+using YoutubeAPI.Models.Posts;
 using YoutubeAPI.Models.Search;
 using YoutubeAPI.Models.ValueTypes;
 using YoutubeAPI.Models.Videos;
 
 namespace YoutubeAPI.Infrastructure;
 
-internal sealed class ChannelsHandler(InnerTubeSession session) : IYouTubeChannelsHandler
+internal sealed class ChannelsHandler(InnerTubeSession session, IYouTubePostsHandler? postsHandler = null) : IYouTubeChannelsHandler
 {
+    private readonly IYouTubePostsHandler _postsHandler = postsHandler ?? new PostsHandler(session);
     public async Task<Channel> GetAsync(ChannelReference channel, CancellationToken cancellationToken)
     {
         var resolvedChannelId = await session.ResolveChannelIdAsync(channel, cancellationToken).ConfigureAwait(false);
@@ -164,6 +166,16 @@ internal sealed class ChannelsHandler(InnerTubeSession session) : IYouTubeChanne
 
         return ModelBinding.AttachPage(session.Owner, ParseChannelPlaylistsResponse(doc.RootElement, continuation.Channel));
     }
+
+    public Task<Page<Post, ChannelPostsContinuation>> GetPostsPageAsync(
+        ChannelReference channel,
+        CancellationToken cancellationToken) =>
+        _postsHandler.GetChannelPostsPageAsync(channel, cancellationToken);
+
+    public Task<Page<Post, ChannelPostsContinuation>> GetPostsPageAsync(
+        ChannelPostsContinuation continuation,
+        CancellationToken cancellationToken) =>
+        _postsHandler.GetChannelPostsPageAsync(continuation, cancellationToken);
 
     internal static ChannelSummary ParseChannelHeader(JsonElement root, ChannelReference channelRef)
     {

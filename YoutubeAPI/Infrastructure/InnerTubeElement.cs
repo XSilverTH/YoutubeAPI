@@ -187,7 +187,19 @@ internal static partial class InnerTubeElement
                     if (badge.TryGetProperty("metadataBadgeRenderer", out var mbr))
                     {
                         var style = mbr.TryGetProperty("style", out var s) ? s.GetString() ?? "" : "";
-                        if (style.Contains("VERIFIED", StringComparison.OrdinalIgnoreCase))
+                        if (style.Contains("VERIFIED", StringComparison.OrdinalIgnoreCase) ||
+                            style.Contains("OFFICIAL_ARTIST", StringComparison.OrdinalIgnoreCase))
+                            return true;
+                    }
+
+            if (element.TryGetProperty("authorBadges", out var authorBadges) &&
+                authorBadges.ValueKind == JsonValueKind.Array)
+                foreach (var badge in authorBadges.EnumerateArray())
+                    if (badge.TryGetProperty("metadataBadgeRenderer", out var mbr))
+                    {
+                        var style = mbr.TryGetProperty("style", out var s) ? s.GetString() ?? "" : "";
+                        if (style.Contains("VERIFIED", StringComparison.OrdinalIgnoreCase) ||
+                            style.Contains("OFFICIAL_ARTIST", StringComparison.OrdinalIgnoreCase))
                             return true;
                     }
 
@@ -196,7 +208,8 @@ internal static partial class InnerTubeElement
                     if (badge.TryGetProperty("metadataBadgeRenderer", out var mbr))
                     {
                         var style = mbr.TryGetProperty("style", out var s) ? s.GetString() ?? "" : "";
-                        if (style.Contains("VERIFIED", StringComparison.OrdinalIgnoreCase))
+                        if (style.Contains("VERIFIED", StringComparison.OrdinalIgnoreCase) ||
+                            style.Contains("OFFICIAL_ARTIST", StringComparison.OrdinalIgnoreCase))
                             return true;
                     }
 

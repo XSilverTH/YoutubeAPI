@@ -103,6 +103,20 @@ public sealed class CommentIdJsonConverter : JsonConverter<CommentId>
     }
 }
 
+public sealed class PostIdJsonConverter : JsonConverter<PostId>
+{
+    public override PostId Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        var s = reader.GetString();
+        return s is not null ? PostId.Parse(s) : default;
+    }
+
+    public override void Write(Utf8JsonWriter writer, PostId value, JsonSerializerOptions options)
+    {
+        writer.WriteStringValue(value.Value);
+    }
+}
+
 public sealed class TranscriptTrackIdJsonConverter : JsonConverter<TranscriptTrackId>
 {
     public override TranscriptTrackId Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)

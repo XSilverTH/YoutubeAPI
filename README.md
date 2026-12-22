@@ -28,7 +28,7 @@ var video = await yt.Videos.GetAsync("https://www.youtube.com/watch?v=dQw4w9WgXc
 Console.WriteLine(video.Title);
 ```
 
-`YouTubeClient` exposes `Videos`, `Search`, `Channels`, `Playlists`, `Hype`, `Account`, and `Downloads`. Video operations also expose comments as `Videos.Comments`.
+`YouTubeClient` exposes `Videos`, `Search`, `Channels`, `Playlists`, `Posts`, `Hype`, `Account`, and `Downloads`. Video operations also expose comments as `Videos.Comments`.
 
 ## YouTube Hype
 
@@ -227,7 +227,40 @@ await foreach (var video in yt.Channels.GetVideosAsync("@handle", cancellationTo
 
 await foreach (var playlist in yt.Channels.GetPlaylistsAsync("@handle", cancellationToken))
     Console.WriteLine(playlist.Title);
+
+await foreach (var post in yt.Channels.GetPostsAsync("@handle", cancellationToken))
+    Console.WriteLine(post.Text);
 ```
+
+## Posts
+
+Read standalone posts by ID or URL, enumerate a channel's posts, inspect polymorphic attachments (images, galleries, polls, quizzes, embedded videos/playlists, and shared posts), and read post comments and replies without needing to know YouTube's internal routing:
+
+```csharp
+using YoutubeAPI;
+using YoutubeAPI.Models.Posts;
+
+using var yt = new YouTubeClient();
+var post = await yt.Posts.GetAsync("https://www.youtube.com/post/UgkxT0a0T21vYy_jy3BadYWSBsAiMBmZkKCh");
+Console.WriteLine($"{post.Author.Title}: {post.Text}");
+
+if (post.Attachment is PollPostAttachment poll)
+{
+    foreach (var choice in poll.Choices)
+        Console.WriteLine($"- {choice.Text} ({choice.VotePercentage ?? "?"})");
+}
+
+await foreach (var thread in post.GetCommentsAsync())
+{
+    Console.WriteLine(thread.TopLevelComment.Text);
+    await foreach (var reply in thread.GetRepliesAsync())
+        Console.WriteLine($"  {reply.Text}");
+}
+```
+
+With an authenticated client, you can also react (`post.LikeAsync()`, `post.UnlikeAsync()`, `post.DislikeAsync()`, `post.UndislikeAsync()`), vote on polls (`poll.VoteAsync(0)`, `poll.UnvoteAsync()`), answer quizzes (`quiz.AnswerAsync(1)`), and create post comments (`post.CommentAsync("...")`). Home and Subscriptions feeds (`Account.GetHomeFeedAsync()`, `Account.GetSubscriptionsFeedAsync()`) also emit `PostFeedItem` entries alongside videos, channels, and playlists.
+
+In the CLI, use `ytapi channel posts <channel>`, `ytapi post info <post>`, `ytapi post comments <post>`, `ytapi post comment <post> <text>`, `ytapi post like|unlike|dislike|undislike <post>`, `ytapi post vote <post> <1-based-choice>`, `ytapi post unvote <post>`, and `ytapi post answer <post> <1-based-choice>`.
 
 `Playlists.GetAsync` fetches playlist metadata. `Playlists.GetItemsAsync` enumerates playlist occurrences, including unavailable entries. An item is an occurrence, not just a video; its nullable `PlaylistItem.Id` identifies that occurrence for removal:
 

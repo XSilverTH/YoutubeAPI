@@ -5,6 +5,7 @@ using YoutubeAPI.Models.Continuations;
 using YoutubeAPI.Models.Enums;
 using YoutubeAPI.Models.Feeds;
 using YoutubeAPI.Models.Playlists;
+using YoutubeAPI.Models.Posts;
 using YoutubeAPI.Models.Search;
 using YoutubeAPI.Models.Streams;
 using YoutubeAPI.Models.ValueTypes;
@@ -54,6 +55,33 @@ internal interface IYouTubeChannelsHandler
 
     Task<Page<PlaylistSummary, ChannelPlaylistsContinuation>> GetPlaylistsPageAsync(
         ChannelPlaylistsContinuation continuation, CancellationToken cancellationToken);
+
+    Task<Page<Post, ChannelPostsContinuation>> GetPostsPageAsync(ChannelReference channel,
+        CancellationToken cancellationToken);
+
+    Task<Page<Post, ChannelPostsContinuation>> GetPostsPageAsync(ChannelPostsContinuation continuation,
+        CancellationToken cancellationToken);
+}
+
+internal interface IYouTubePostsHandler
+{
+    Task<Post> GetAsync(PostId postId, CancellationToken cancellationToken);
+
+    Task<Page<Post, ChannelPostsContinuation>> GetChannelPostsPageAsync(ChannelReference channel,
+        CancellationToken cancellationToken);
+
+    Task<Page<Post, ChannelPostsContinuation>> GetChannelPostsPageAsync(ChannelPostsContinuation continuation,
+        CancellationToken cancellationToken);
+
+    Task<Page<CommentThread, PostCommentThreadsContinuation>> GetCommentsPageAsync(PostId postId, CommentSort sort,
+        CancellationToken cancellationToken);
+
+    Task<Page<CommentThread, PostCommentThreadsContinuation>> GetCommentsPageAsync(
+        PostCommentThreadsContinuation continuation, CancellationToken cancellationToken);
+
+    Task<Comment> CreateCommentAsync(PostId postId, string text, CancellationToken cancellationToken);
+
+    Task PerformActionAsync(string action, CancellationToken cancellationToken);
 }
 
 internal interface IYouTubePlaylistsHandler

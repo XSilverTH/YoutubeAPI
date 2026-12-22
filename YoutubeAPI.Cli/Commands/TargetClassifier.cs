@@ -9,6 +9,7 @@ internal abstract record AutoTarget
     internal sealed record Playlist(PlaylistId Id) : AutoTarget;
     internal sealed record VideoAndPlaylist(VideoId VideoId, PlaylistId PlaylistId) : AutoTarget;
     internal sealed record Channel(ChannelReference Reference) : AutoTarget;
+    internal sealed record Post(PostId Id) : AutoTarget;
 }
 
 internal static class TargetClassifier
@@ -22,7 +23,7 @@ internal static class TargetClassifier
     {
         "watch", "playlist", "results", "shorts", "live", "embed",
         "clip", "clips", "feed", "gaming", "podcasts", "courses",
-        "premium", "account", "channel", "c", "user", "u"
+        "premium", "account", "channel", "c", "user", "u", "post"
     };
 
     internal static AutoTarget Classify(string target)
@@ -48,6 +49,9 @@ internal static class TargetClassifier
                 return new AutoTarget.Video(videoId);
             if (hasPlaylist)
                 return new AutoTarget.Playlist(playlistId);
+
+            if (PostId.TryParse(trimmed, out var postId))
+                return new AutoTarget.Post(postId);
 
             if (ChannelReference.TryParse(trimmed, out var channelRef) && !IsReservedRouteUrl(uri))
                 return new AutoTarget.Channel(channelRef);
@@ -154,5 +158,5 @@ internal static class TargetClassifier
     }
 
     private static ArgumentException Unrecognized(string target) =>
-        new($"Could not recognize '{target}' as a YouTube video, playlist, channel, or existing file.");
+        new($"Could not recognize '{target}' as a YouTube video, playlist, post, channel, or existing file.");
 }

@@ -3,6 +3,7 @@ using YoutubeAPI.Models.Channels;
 using YoutubeAPI.Models.Continuations;
 using YoutubeAPI.Models.Enums;
 using YoutubeAPI.Models.Playlists;
+using YoutubeAPI.Models.Posts;
 using YoutubeAPI.Models.ValueTypes;
 using YoutubeAPI.Models.Videos;
 
@@ -35,6 +36,16 @@ public interface IChannelsClient
     IAsyncEnumerable<PlaylistSummary> GetPlaylistsAsync(
         ChannelReference channel, CancellationToken cancellationToken = default);
     IAsyncEnumerable<PlaylistSummary> GetPlaylistsAsync(
+        string channel, CancellationToken cancellationToken = default);
+    Task<Page<Post, ChannelPostsContinuation>> GetPostsPageAsync(
+        ChannelReference channel, CancellationToken cancellationToken = default);
+    Task<Page<Post, ChannelPostsContinuation>> GetPostsPageAsync(
+        string channel, CancellationToken cancellationToken = default);
+    Task<Page<Post, ChannelPostsContinuation>> GetPostsPageAsync(
+        ChannelPostsContinuation continuation, CancellationToken cancellationToken = default);
+    IAsyncEnumerable<Post> GetPostsAsync(
+        ChannelReference channel, CancellationToken cancellationToken = default);
+    IAsyncEnumerable<Post> GetPostsAsync(
         string channel, CancellationToken cancellationToken = default);
     Task SubscribeAsync(ChannelReference channel, CancellationToken cancellationToken = default);
     Task SubscribeAsync(string channel, CancellationToken cancellationToken = default);
@@ -109,6 +120,29 @@ public sealed class YouTubeChannelsClient : IChannelsClient
     public IAsyncEnumerable<PlaylistSummary> GetPlaylistsAsync(
         string channel, CancellationToken cancellationToken = default) =>
         GetPlaylistsAsync(new ChannelReference(channel), cancellationToken);
+
+    public Task<Page<Post, ChannelPostsContinuation>> GetPostsPageAsync(
+        ChannelReference channel, CancellationToken cancellationToken = default) =>
+        _handler.GetPostsPageAsync(channel, cancellationToken);
+
+    public Task<Page<Post, ChannelPostsContinuation>> GetPostsPageAsync(
+        string channel, CancellationToken cancellationToken = default) =>
+        GetPostsPageAsync(new ChannelReference(channel), cancellationToken);
+
+    public Task<Page<Post, ChannelPostsContinuation>> GetPostsPageAsync(
+        ChannelPostsContinuation continuation, CancellationToken cancellationToken = default) =>
+        _handler.GetPostsPageAsync(continuation, cancellationToken);
+
+    public IAsyncEnumerable<Post> GetPostsAsync(
+        ChannelReference channel, CancellationToken cancellationToken = default) =>
+        PageItems.Stream<Post, ChannelPostsContinuation>(
+            token => _handler.GetPostsPageAsync(channel, token),
+            (continuation, token) => _handler.GetPostsPageAsync(continuation, token),
+            cancellationToken);
+
+    public IAsyncEnumerable<Post> GetPostsAsync(
+        string channel, CancellationToken cancellationToken = default) =>
+        GetPostsAsync(new ChannelReference(channel), cancellationToken);
 
     public Task SubscribeAsync(ChannelReference channel, CancellationToken cancellationToken = default) =>
         _account.SubscribeAsync(channel, cancellationToken);

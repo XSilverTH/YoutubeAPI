@@ -62,6 +62,7 @@ public static class Program
         root.Subcommands.Add(DownloadCommands.Build(definitions));
         root.Subcommands.Add(ChannelCommands.Build(definitions));
         root.Subcommands.Add(PlaylistCommands.Build(definitions));
+        root.Subcommands.Add(PostCommands.Build(definitions));
         root.Subcommands.Add(SearchCommands.Build(definitions));
         root.Subcommands.Add(AccountCommands.Build(definitions));
         root.Subcommands.Add(ConfigCommands.Build(definitions));

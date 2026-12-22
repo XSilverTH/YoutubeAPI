@@ -7,12 +7,22 @@ public sealed class CommentRepliesContinuation
 {
     internal const string RouteName = "comment_replies";
 
-    internal CommentRepliesContinuation(string token, string? target = null, string? trackingParams = null)
+    internal const string DefaultEndpoint = "next";
+    internal const string BrowseEndpoint = "browse";
+
+    internal CommentRepliesContinuation(
+        string token,
+        string? target = null,
+        string? trackingParams = null,
+        string? endpoint = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(token);
         Token = token;
         Target = target;
         TrackingParams = trackingParams;
+        Endpoint = string.Equals(endpoint, BrowseEndpoint, StringComparison.OrdinalIgnoreCase)
+            ? BrowseEndpoint
+            : DefaultEndpoint;
     }
 
     /// <summary>
@@ -30,6 +40,8 @@ public sealed class CommentRepliesContinuation
     /// </summary>
     public string? TrackingParams { get; }
 
+    internal string Endpoint { get; }
+
     /// <summary>
     ///     Exports the continuation state into a durable, URL-safe base64 string.
     /// </summary>
@@ -42,7 +54,8 @@ public sealed class CommentRepliesContinuation
             Token,
             Target,
             null,
-            TrackingParams);
+            TrackingParams,
+            string.Equals(Endpoint, DefaultEndpoint, StringComparison.Ordinal) ? null : Endpoint);
 
         return envelope.Encode();
     }
@@ -60,6 +73,6 @@ public sealed class CommentRepliesContinuation
         var envelope = ContinuationEnvelope.Decode(value);
         return !string.Equals(envelope.Route, RouteName, StringComparison.Ordinal)
             ? throw new FormatException($"Invalid continuation route '{envelope.Route}'. Expected '{RouteName}'.")
-            : new CommentRepliesContinuation(envelope.Token, envelope.Target, envelope.TrackingParams);
+            : new CommentRepliesContinuation(envelope.Token, envelope.Target, envelope.TrackingParams, envelope.Extra);
     }
 }

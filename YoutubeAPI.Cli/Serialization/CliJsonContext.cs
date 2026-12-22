@@ -11,6 +11,7 @@ using YoutubeAPI.Models.Continuations;
 using YoutubeAPI.Models.Enums;
 using YoutubeAPI.Models.Feeds;
 using YoutubeAPI.Models.Playlists;
+using YoutubeAPI.Models.Posts;
 using YoutubeAPI.Models.Search;
 using YoutubeAPI.Models.Streams;
 using YoutubeAPI.Models.Videos;
@@ -30,9 +31,11 @@ namespace YoutubeAPI.Cli.Serialization;
         typeof(PlaylistItemIdJsonConverter),
         typeof(HistoryEntryIdJsonConverter),
         typeof(CommentIdJsonConverter),
+        typeof(PostIdJsonConverter),
         typeof(TranscriptTrackIdJsonConverter),
         typeof(CommentRepliesContinuationJsonConverter),
         typeof(JsonStringEnumConverter<VideoRating>),
+        typeof(JsonStringEnumConverter<PostVoteStatus>),
         typeof(JsonStringEnumConverter<SearchKind>),
         typeof(JsonStringEnumConverter<PlaylistPrivacy>),
         typeof(JsonStringEnumConverter<LiveBroadcastState>),
@@ -65,6 +68,20 @@ namespace YoutubeAPI.Cli.Serialization;
 [JsonSerializable(typeof(VideoFeedItem))]
 [JsonSerializable(typeof(ChannelFeedItem))]
 [JsonSerializable(typeof(PlaylistFeedItem))]
+[JsonSerializable(typeof(PostFeedItem))]
+[JsonSerializable(typeof(Post))]
+[JsonSerializable(typeof(PostTextRun))]
+[JsonSerializable(typeof(PostAttachment))]
+[JsonSerializable(typeof(ImagePostAttachment))]
+[JsonSerializable(typeof(MultiImagePostAttachment))]
+[JsonSerializable(typeof(PollPostAttachment))]
+[JsonSerializable(typeof(PollChoice))]
+[JsonSerializable(typeof(QuizPostAttachment))]
+[JsonSerializable(typeof(QuizChoice))]
+[JsonSerializable(typeof(VideoPostAttachment))]
+[JsonSerializable(typeof(PlaylistPostAttachment))]
+[JsonSerializable(typeof(SharedPostAttachment))]
+[JsonSerializable(typeof(UnknownPostAttachment))]
 [JsonSerializable(typeof(CommentThread))]
 [JsonSerializable(typeof(Comment))]
 [JsonSerializable(typeof(CommentRepliesContinuation))]
@@ -86,6 +103,7 @@ namespace YoutubeAPI.Cli.Serialization;
 [JsonSerializable(typeof(PageEnvelope<FeedItem>))]
 [JsonSerializable(typeof(PageEnvelope<ChannelSummary>))]
 [JsonSerializable(typeof(PageEnvelope<HistoryEntry>))]
+[JsonSerializable(typeof(PageEnvelope<Post>))]
 [JsonSerializable(typeof(NdjsonContinuationControl))]
 [JsonSerializable(typeof(CliError))]
 [JsonSerializable(typeof(CliErrorEnvelope))]
@@ -108,6 +126,7 @@ namespace YoutubeAPI.Cli.Serialization;
 [JsonSerializable(typeof(VideoReplayHeatmapResult))]
 [JsonSerializable(typeof(CliConfig))]
 [JsonSerializable(typeof(CommentActionResult))]
+[JsonSerializable(typeof(PostActionResult))]
 [JsonSerializable(typeof(TranslateResult))]
 [JsonSerializable(typeof(DownloadOutputResult))]
 [JsonSerializable(typeof(DownloadOutputProgress))]

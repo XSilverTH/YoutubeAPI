@@ -12,6 +12,7 @@ public interface IYouTubeClient : IDisposable
     IVideosClient Videos { get; }
     IChannelsClient Channels { get; }
     IPlaylistsClient Playlists { get; }
+    IPostsClient Posts { get; }
     ISearchClient Search { get; }
     IAccountClient Account { get; }
     IDownloadsClient Downloads { get; }
@@ -59,18 +60,20 @@ public sealed class YouTubeClient : IYouTubeClient
         var videosHandler = new VideosHandler(_session);
         var searchHandler = new SearchHandler(_session);
         var suggestionsHandler = new SuggestionsHandler(_session);
-        var channelsHandler = new ChannelsHandler(_session);
+        var postsHandler = new PostsHandler(_session);
+        var channelsHandler = new ChannelsHandler(_session, postsHandler);
         var playlistsHandler = new PlaylistsHandler(_session);
         var commentsHandler = new CommentsHandler(_session);
         var feedsHandler = new FeedsHandler(_session);
         var accountHandler = new AccountHandler(_session);
         var ratingsHandler = new RatingsHandler(_session);
 
-        Videos = new YouTubeVideosClient(videosHandler, ratingsHandler,
-            new YouTubeCommentsClient(commentsHandler), _session);
+        var commentsClient = new YouTubeCommentsClient(commentsHandler);
+        Videos = new YouTubeVideosClient(videosHandler, ratingsHandler, commentsClient, _session);
         Search = new YouTubeSearchClient(searchHandler, suggestionsHandler);
         Channels = new YouTubeChannelsClient(channelsHandler, accountHandler);
         Playlists = new YouTubePlaylistsClient(playlistsHandler);
+        Posts = new YouTubePostsClient(postsHandler, commentsClient, _session);
         Hype = new YouTubeHypeClient(_session);
         Account = new YouTubeAccountClient(accountHandler, feedsHandler);
         Downloads = new YouTubeDownloadsClient(this, _session);
@@ -95,6 +98,11 @@ public sealed class YouTubeClient : IYouTubeClient
     ///     Gets the playlist operations client.
     /// </summary>
     public IPlaylistsClient Playlists { get; }
+
+    /// <summary>
+    ///     Gets the channel posts operations client.
+    /// </summary>
+    public IPostsClient Posts { get; }
 
     /// <summary>Gets the Hype leaderboard and free Hype operations client.</summary>
     public IHypeClient Hype { get; }

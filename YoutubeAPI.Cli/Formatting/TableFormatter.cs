@@ -7,6 +7,7 @@ using YoutubeAPI.Models.Comments;
 using YoutubeAPI.Models.Feeds;
 using YoutubeAPI.Models.Hype;
 using YoutubeAPI.Models.Playlists;
+using YoutubeAPI.Models.Posts;
 using YoutubeAPI.Models.Search;
 using YoutubeAPI.Models.Streams;
 using YoutubeAPI.Models.ValueTypes;
@@ -250,6 +251,16 @@ public static class TableFormatter
                         $"Items: {p.ItemCount?.ToString(CultureInfo.InvariantCulture) ?? "-"}"
                     ]);
                     break;
+                case PostFeedItem postItem:
+                    var post = postItem.Post;
+                    rows.Add([
+                        "post",
+                        post.Id.Value,
+                        SingleLinePreview(post.Text),
+                        post.Author.Title,
+                        FormatPostDetails(post)
+                    ]);
+                    break;
             }
 
         RenderTable(headers, rows, writer);
@@ -281,6 +292,7 @@ public static class TableFormatter
                 VideoFeedItem vf => ("video", vf.Video.Title, vf.Video.Channel.Title),
                 ChannelFeedItem cf => ("channel", cf.Channel.Title, cf.Channel.Handle ?? cf.Channel.Title),
                 PlaylistFeedItem pf => ("playlist", pf.Playlist.Title, pf.Playlist.Author?.Title ?? "-"),
+                PostFeedItem postf => ("post", SingleLinePreview(postf.Post.Text), postf.Post.Author.Title),
                 _ => ("unknown", "-", "-")
             };
 
@@ -438,6 +450,161 @@ public static class TableFormatter
         writer.WriteLine();
         writer.WriteLine("Description:");
         writer.WriteLine(SanitizeText(playlist.Description));
+    }
+
+    public static void RenderPosts(IReadOnlyList<Post> items, string? next, TextWriter writer)
+    {
+        var headers = new[] { "ID", "Author", "Published", "Likes", "Comments", "Attachment", "Text" };
+        var rows = items.Select(post => (IReadOnlyList<string>)
+        [
+            post.Id.Value,
+            post.Author.Title,
+            string.IsNullOrWhiteSpace(post.PublishedText) ? "-" : post.PublishedText,
+            post.LikeCount?.ToString(CultureInfo.InvariantCulture) ?? "-",
+            post.CommentCount?.ToString(CultureInfo.InvariantCulture) ?? "-",
+            DescribeAttachmentShort(post.Attachment),
+            SingleLinePreview(post.Text)
+        ]).ToList();
+
+        RenderTable(headers, rows, writer);
+        RenderContinuation(next, writer);
+    }
+
+    public static void RenderPostSummary(Post post, TextWriter writer)
+    {
+        writer.WriteLine($"ID:           {Safe(post.Id.Value)}");
+        writer.WriteLine($"Author:       {Safe(post.Author.Title)} ({Safe(post.Author.Id.Value)})");
+        writer.WriteLine($"URL:          {Safe(post.Url.AbsoluteUri)}");
+        writer.WriteLine($"Published:    {Safe(string.IsNullOrWhiteSpace(post.PublishedText) ? "-" : post.PublishedText)}");
+        writer.WriteLine($"Likes:        {post.LikeCount?.ToString(CultureInfo.InvariantCulture) ?? "-"}");
+        writer.WriteLine($"Comments:     {post.CommentCount?.ToString(CultureInfo.InvariantCulture) ?? "-"}");
+        var badges = new List<string>();
+        if (post.IsEdited) badges.Add("edited");
+        if (post.IsMembersOnly) badges.Add("members-only");
+        if (post.IsLiked) badges.Add("liked");
+        if (post.IsDisliked) badges.Add("disliked");
+        if (badges.Count > 0)
+            writer.WriteLine($"Flags:        {string.Join(", ", badges)}");
+        if (post.Attachment is not null)
+            writer.WriteLine($"Attachment:   {DescribeAttachmentShort(post.Attachment)}");
+    }
+
+    public static void RenderPost(Post post, TextWriter writer)
+    {
+        RenderPostSummary(post, writer);
+        if (!string.IsNullOrWhiteSpace(post.Text))
+        {
+            writer.WriteLine();
+            writer.WriteLine(SanitizeText(post.Text));
+        }
+
+        if (post.Attachment is not null)
+        {
+            writer.WriteLine();
+            RenderPostAttachment(post.Attachment, writer);
+        }
+    }
+
+    private static void RenderPostAttachment(PostAttachment attachment, TextWriter writer)
+    {
+        switch (attachment)
+        {
+            case ImagePostAttachment image:
+                writer.WriteLine("Image:");
+                if (image.Images.Count > 0)
+                    writer.WriteLine($"  {Safe(image.Images[^1].Url.AbsoluteUri)}");
+                break;
+
+            case MultiImagePostAttachment gallery:
+                writer.WriteLine($"Images ({gallery.Images.Count}):");
+                for (var i = 0; i < gallery.Images.Count; i++)
+                {
+                    var variant = gallery.Images[i];
+                    if (variant.Count > 0)
+                        writer.WriteLine($"  {i + 1}. {Safe(variant[^1].Url.AbsoluteUri)}");
+                }
+                break;
+
+            case PollPostAttachment poll:
+                writer.WriteLine($"Poll ({(poll.IsImagePoll ? "image" : "text")}{(poll.TotalVotesText is not null ? $", {Safe(poll.TotalVotesText)}" : "")}):");
+                foreach (var choice in poll.Choices)
+                {
+                    var marker = choice.IsSelected ? " [selected]" : string.Empty;
+                    var pct = choice.VotePercentage is not null ? $" ({Safe(choice.VotePercentage)})" : string.Empty;
+                    writer.WriteLine($"  {choice.Index + 1}. {Safe(choice.Text)}{pct}{marker}");
+                }
+                break;
+
+            case QuizPostAttachment quiz:
+                writer.WriteLine($"Quiz{(quiz.TotalVotesText is not null ? $" ({Safe(quiz.TotalVotesText)})" : "")}:");
+                foreach (var choice in quiz.Choices)
+                {
+                    var marker = choice.IsSelected ? " [selected]" : string.Empty;
+                    var correct = choice.IsCorrect == true ? " [correct]" : string.Empty;
+                    var pct = choice.VotePercentage is not null ? $" ({Safe(choice.VotePercentage)})" : string.Empty;
+                    writer.WriteLine($"  {choice.Index + 1}. {Safe(choice.Text)}{pct}{correct}{marker}");
+                    if (!string.IsNullOrWhiteSpace(choice.Explanation))
+                        writer.WriteLine($"     Explanation: {Safe(choice.Explanation)}");
+                }
+                break;
+
+            case VideoPostAttachment video:
+                writer.WriteLine($"Video: {Safe(video.Video.Title)} [{Safe(video.Video.Id.Value)}] ({FormatDuration(video.Video.Duration)})");
+                writer.WriteLine($"  {Safe(video.Video.Url.AbsoluteUri)}");
+                break;
+
+            case PlaylistPostAttachment playlist:
+                writer.WriteLine($"Playlist: {Safe(playlist.Playlist.Title)} [{Safe(playlist.Playlist.Id.Value)}]");
+                writer.WriteLine($"  {Safe(playlist.Playlist.Url.AbsoluteUri)}");
+                break;
+
+            case SharedPostAttachment shared:
+                writer.WriteLine($"Shared post by {Safe(shared.OriginalPost.Author.Title)} [{Safe(shared.OriginalPost.Id.Value)}]:");
+                if (!string.IsNullOrWhiteSpace(shared.OriginalPost.Text))
+                    writer.WriteLine($"  {Safe(shared.OriginalPost.Text)}");
+                if (shared.OriginalPost.Attachment is not null)
+                    writer.WriteLine($"  Attachment: {DescribeAttachmentShort(shared.OriginalPost.Attachment)}");
+                break;
+
+            case UnknownPostAttachment unknown:
+                writer.WriteLine($"Attachment: {Safe(unknown.RendererName)}");
+                break;
+        }
+    }
+
+    private static string DescribeAttachmentShort(PostAttachment? attachment) => attachment switch
+    {
+        null => "-",
+        ImagePostAttachment => "image",
+        MultiImagePostAttachment gallery => $"images ({gallery.Images.Count})",
+        PollPostAttachment poll => poll.IsImagePoll ? $"image poll ({poll.Choices.Count})" : $"poll ({poll.Choices.Count})",
+        QuizPostAttachment quiz => $"quiz ({quiz.Choices.Count})",
+        VideoPostAttachment video => $"video ({video.Video.Id.Value})",
+        PlaylistPostAttachment playlist => $"playlist ({playlist.Playlist.Id.Value})",
+        SharedPostAttachment shared => $"shared ({shared.OriginalPost.Id.Value})",
+        UnknownPostAttachment unknown => unknown.RendererName,
+        _ => "attachment"
+    };
+
+    private static string FormatPostDetails(Post post)
+    {
+        var parts = new List<string>();
+        if (post.LikeCount is { } likes) parts.Add($"Likes: {likes.ToString(CultureInfo.InvariantCulture)}");
+        if (post.CommentCount is { } comments) parts.Add($"Comments: {comments.ToString(CultureInfo.InvariantCulture)}");
+        if (post.Attachment is not null) parts.Add(DescribeAttachmentShort(post.Attachment));
+        return parts.Count > 0 ? string.Join(", ", parts) : "-";
+    }
+
+    private static string SingleLinePreview(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+            return "-";
+
+        var singleLine = text.Replace("\r\n", " ", StringComparison.Ordinal)
+            .Replace('\n', ' ')
+            .Replace('\r', ' ')
+            .Trim();
+        return singleLine.Length <= 80 ? singleLine : singleLine[..77] + "...";
     }
 
     public static void RenderProfile(Profile profile, TextWriter writer)

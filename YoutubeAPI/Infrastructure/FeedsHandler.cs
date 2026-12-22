@@ -3,6 +3,7 @@ using YoutubeAPI.Exceptions;
 using YoutubeAPI.Models.Channels;
 using YoutubeAPI.Models.Continuations;
 using YoutubeAPI.Models.Feeds;
+using YoutubeAPI.Models.Posts;
 using YoutubeAPI.Models.Search;
 using YoutubeAPI.Models.ValueTypes;
 
@@ -18,7 +19,7 @@ internal sealed class FeedsHandler(InnerTubeSession session) : IYouTubeFeedsHand
             cancellationToken: cancellationToken).ConfigureAwait(false);
         RejectExplicitlyLoggedOutHomeResponse(doc.RootElement);
 
-        return ModelBinding.AttachPage(session.Owner, ParseHomeFeedResponse(doc.RootElement));
+        return ModelBinding.AttachPage(session.Owner, ParseHomeFeedResponse(doc.RootElement, session));
     }
 
     public async Task<Page<FeedItem, HomeContinuation>> GetHomePageAsync(
@@ -33,7 +34,7 @@ internal sealed class FeedsHandler(InnerTubeSession session) : IYouTubeFeedsHand
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
         RejectExplicitlyLoggedOutHomeResponse(doc.RootElement);
-        return ModelBinding.AttachPage(session.Owner, ParseHomeFeedResponse(doc.RootElement));
+        return ModelBinding.AttachPage(session.Owner, ParseHomeFeedResponse(doc.RootElement, session));
     }
 
     private void RejectExplicitlyLoggedOutHomeResponse(JsonElement root)
@@ -50,7 +51,7 @@ internal sealed class FeedsHandler(InnerTubeSession session) : IYouTubeFeedsHand
         return session.RunBrowseWithProfileIdAsync(
             writer => { writer.WriteString("browseId", "FEsubscriptions"); },
             (root, profileId) => ModelBinding.AttachPage(session.Owner,
-                ParseSubscriptionsResponse(root, profileId)),
+                ParseSubscriptionsResponse(root, profileId, session)),
             cancellationToken);
     }
 
@@ -67,7 +68,7 @@ internal sealed class FeedsHandler(InnerTubeSession session) : IYouTubeFeedsHand
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
         return ModelBinding.AttachPage(session.Owner,
-            ParseSubscriptionsResponse(doc.RootElement, continuation.ProfileId));
+            ParseSubscriptionsResponse(doc.RootElement, continuation.ProfileId, session));
     }
 
     public Task<Page<ChannelSummary, SubscribedChannelsContinuation>> GetSubscribedChannelsPageAsync(
@@ -133,13 +134,16 @@ internal sealed class FeedsHandler(InnerTubeSession session) : IYouTubeFeedsHand
             throw new PermissionDeniedException("Continuation token was issued for a different account profile.");
     }
 
-    private static Page<FeedItem, HomeContinuation> ParseHomeFeedResponse(JsonElement root)
+    internal static Page<FeedItem, HomeContinuation> ParseHomeFeedResponse(
+        JsonElement root,
+        InnerTubeSession? session = null)
     {
         var items = new List<FeedItem>();
         string? continuationToken = null;
         string? trackingParams = null;
 
         CollectFeedItems(root, items, ref continuationToken, ref trackingParams);
+        CacheFeedPostDetailParams(items, session);
 
         HomeContinuation? next = null;
         if (!string.IsNullOrEmpty(continuationToken)) next = new HomeContinuation(continuationToken, trackingParams);
@@ -147,20 +151,44 @@ internal sealed class FeedsHandler(InnerTubeSession session) : IYouTubeFeedsHand
         return new Page<FeedItem, HomeContinuation>(items, next);
     }
 
-    private static Page<FeedItem, SubscriptionsContinuation> ParseSubscriptionsResponse(JsonElement root,
-        string? profileId)
+    internal static Page<FeedItem, SubscriptionsContinuation> ParseSubscriptionsResponse(
+        JsonElement root,
+        string? profileId,
+        InnerTubeSession? session = null)
     {
         var items = new List<FeedItem>();
         string? continuationToken = null;
         string? trackingParams = null;
 
         CollectFeedItems(root, items, ref continuationToken, ref trackingParams);
+        CacheFeedPostDetailParams(items, session);
 
         SubscriptionsContinuation? next = null;
         if (!string.IsNullOrEmpty(continuationToken))
             next = new SubscriptionsContinuation(continuationToken, profileId, trackingParams);
 
         return new Page<FeedItem, SubscriptionsContinuation>(items, next);
+    }
+
+    private static void CacheFeedPostDetailParams(List<FeedItem> items, InnerTubeSession? session)
+    {
+        if (session is null)
+            return;
+
+        foreach (var item in items)
+        {
+            if (item is PostFeedItem postItem)
+                CachePostDetailParamsRecursive(postItem.Post, session);
+        }
+    }
+
+    private static void CachePostDetailParamsRecursive(Post post, InnerTubeSession session)
+    {
+        if (!string.IsNullOrWhiteSpace(post.DetailParams.Value))
+            session.TryCachePostDetailParams(post.Id, post.DetailParams.Value);
+
+        if (post.Attachment is SharedPostAttachment shared)
+            CachePostDetailParamsRecursive(shared.OriginalPost, session);
     }
 
     private static Page<ChannelSummary, SubscribedChannelsContinuation> ParseSubscribedChannelsResponse(
@@ -289,6 +317,12 @@ internal sealed class FeedsHandler(InnerTubeSession session) : IYouTubeFeedsHand
             return;
         }
 
+        if (PostsHandler.TryParsePostContainer(element) is { } post)
+        {
+            items.Add(new PostFeedItem(post));
+            return;
+        }
+
         if (element.TryGetProperty("lockupViewModel", out var lockup))
         {
             var res = SearchHandler.ParseLockupViewModel(lockup);
@@ -317,6 +351,30 @@ internal sealed class FeedsHandler(InnerTubeSession session) : IYouTubeFeedsHand
             CollectFeedItems(listItems, items, ref continuationToken, ref trackingParams);
         if (element.TryGetProperty("richItemRenderer", out var rir) && rir.TryGetProperty("content", out var rc))
             CollectFeedItems(rc, items, ref continuationToken, ref trackingParams);
+        if (element.TryGetProperty("richSectionRenderer", out var rsr) && rsr.TryGetProperty("content", out var rsc))
+        {
+            string? ignoredTok = null;
+            string? ignoredTrk = null;
+            CollectFeedItems(rsc, items, ref ignoredTok, ref ignoredTrk);
+        }
+        if (element.TryGetProperty("richShelfRenderer", out var rshr) && rshr.TryGetProperty("contents", out var rshc))
+        {
+            string? ignoredTok = null;
+            string? ignoredTrk = null;
+            CollectFeedItems(rshc, items, ref ignoredTok, ref ignoredTrk);
+        }
+        if (element.TryGetProperty("shelfRenderer", out var sr) && sr.TryGetProperty("content", out var sc))
+        {
+            string? ignoredTok = null;
+            string? ignoredTrk = null;
+            CollectFeedItems(sc, items, ref ignoredTok, ref ignoredTrk);
+        }
+        if (element.TryGetProperty("horizontalListRenderer", out var hlr) && hlr.TryGetProperty("items", out var hli))
+        {
+            string? ignoredTok = null;
+            string? ignoredTrk = null;
+            CollectFeedItems(hli, items, ref ignoredTok, ref ignoredTrk);
+        }
         if (element.TryGetProperty("twoColumnBrowseResultsRenderer", out var tcbrr))
             CollectFeedItems(tcbrr, items, ref continuationToken, ref trackingParams);
         if (element.TryGetProperty("tabs", out var tabs))

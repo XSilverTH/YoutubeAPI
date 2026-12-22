@@ -224,4 +224,34 @@ public class PublicLiveTests
         Assert.NotNull(page);
         Assert.NotNull(page.Items);
     }
+
+    [Fact]
+    public async Task ChannelsGetPostsAndPostDetailAndCommentsLiveReturnPosts()
+    {
+        if (!LiveTestEnvironment.IsPublicEnabled())
+            return;
+
+        using var client = new YouTubeClient();
+        var page = await client.Channels.GetPostsPageAsync("@YouTube");
+        Assert.NotNull(page);
+        Assert.NotEmpty(page.Items);
+
+        var firstPost = page.Items[0];
+        Assert.False(string.IsNullOrWhiteSpace(firstPost.Id.Value));
+        Assert.NotNull(firstPost.Author);
+
+        var detail = await client.Posts.GetAsync(firstPost.Id);
+        Assert.Equal(firstPost.Id, detail.Id);
+        Assert.False(string.IsNullOrWhiteSpace(detail.Author.Title));
+
+        var commentsPage = await detail.GetCommentsPageAsync();
+        Assert.NotNull(commentsPage);
+        if (commentsPage.Items.Count > 0 && commentsPage.Items[0].NextReplies is { } nextReplies)
+        {
+            var exported = nextReplies.Export();
+            var imported = CommentRepliesContinuation.Import(exported);
+            var repliesPage = await client.Posts.GetCommentRepliesPageAsync(imported);
+            Assert.NotNull(repliesPage);
+        }
+    }
 }

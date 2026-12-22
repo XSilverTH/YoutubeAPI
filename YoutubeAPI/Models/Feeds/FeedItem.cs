@@ -1,6 +1,7 @@
 using System.Text.Json.Serialization;
 using YoutubeAPI.Models.Channels;
 using YoutubeAPI.Models.Playlists;
+using YoutubeAPI.Models.Posts;
 using YoutubeAPI.Models.Videos;
 
 namespace YoutubeAPI.Models.Feeds;
@@ -12,6 +13,7 @@ namespace YoutubeAPI.Models.Feeds;
 [JsonDerivedType(typeof(VideoFeedItem), "video")]
 [JsonDerivedType(typeof(ChannelFeedItem), "channel")]
 [JsonDerivedType(typeof(PlaylistFeedItem), "playlist")]
+[JsonDerivedType(typeof(PostFeedItem), "post")]
 public abstract record FeedItem;
 
 /// <summary>
@@ -37,3 +39,9 @@ public sealed record ChannelFeedItem(ChannelSummary Channel) : FeedItem;
 /// </summary>
 /// <param name="Playlist">The summary of the playlist item.</param>
 public sealed record PlaylistFeedItem(PlaylistSummary Playlist) : FeedItem;
+
+/// <summary>
+///     Represents a channel post feed item.
+/// </summary>
+/// <param name="Post">The post displayed in the feed.</param>
+public sealed record PostFeedItem(Post Post) : FeedItem;
