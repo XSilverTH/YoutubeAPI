@@ -43,6 +43,88 @@ public class ParserTests
     }
 
     [Fact]
+    public void FindSortContinuationTokenReadsServiceEndpointContinuationCommand()
+    {
+        using var doc = JsonDocument.Parse("""
+            {
+              "onResponseReceivedEndpoints": [{
+                "reloadContinuationItemsCommand": {
+                  "continuationItems": [{
+                    "commentsHeaderRenderer": {
+                      "sortMenu": {
+                        "sortFilterSubMenuRenderer": {
+                          "subMenuItems": [
+                            {
+                              "title": "Top",
+                              "selected": true,
+                              "serviceEndpoint": {
+                                "continuationCommand": { "token": "top-token" }
+                              }
+                            },
+                            {
+                              "title": "Newest",
+                              "selected": false,
+                              "serviceEndpoint": {
+                                "continuationCommand": { "token": "newest-token" }
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  }]
+                }
+              }]
+            }
+            """);
+
+        var token = CommentsHandler.FindSortContinuationToken(doc.RootElement, "Newest");
+
+        Assert.Equal("newest-token", token);
+    }
+
+    [Fact]
+    public void FindSortContinuationTokenFallsBackToUnselectedLocalizedSort()
+    {
+        using var doc = JsonDocument.Parse("""
+            {
+              "onResponseReceivedEndpoints": [{
+                "reloadContinuationItemsCommand": {
+                  "continuationItems": [{
+                    "commentsHeaderRenderer": {
+                      "sortMenu": {
+                        "sortFilterSubMenuRenderer": {
+                          "subMenuItems": [
+                            {
+                              "title": "Principales",
+                              "selected": true,
+                              "serviceEndpoint": {
+                                "continuationCommand": { "token": "top-token" }
+                              }
+                            },
+                            {
+                              "title": "Más recientes",
+                              "selected": false,
+                              "serviceEndpoint": {
+                                "continuationCommand": { "token": "newest-token" }
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  }]
+                }
+              }]
+            }
+            """);
+
+        var token = CommentsHandler.FindSortContinuationToken(doc.RootElement, "Newest");
+
+        Assert.Equal("newest-token", token);
+    }
+
+    [Fact]
     public void GetTextHandlesRunsAndSimpleTextAndContent()
     {
         using var runsDoc = JsonDocument.Parse("{\"runs\": [{\"text\": \"Hello \"}, {\"text\": \"World\"}]}");

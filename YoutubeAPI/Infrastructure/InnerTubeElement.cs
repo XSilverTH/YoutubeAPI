@@ -226,6 +226,13 @@ internal static partial class InnerTubeElement
                 return (tok2.GetString(), tracking);
             }
 
+            if (element.TryGetProperty("continuationCommand", out var directCommand) &&
+                directCommand.TryGetProperty("token", out var directToken))
+            {
+                var tracking = element.TryGetProperty("trackingParams", out var tp) ? tp.GetString() : null;
+                return (directToken.GetString(), tracking);
+            }
+
             if (element.TryGetProperty("nextContinuationData", out var ncd) &&
                 ncd.TryGetProperty("continuation", out var tok3))
             {

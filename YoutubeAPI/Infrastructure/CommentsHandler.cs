@@ -43,7 +43,6 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
         // If Newest sort requested, check if sort menu has a specific continuation token for Newest
         if (sort != CommentSort.Newest) return ModelBinding.AttachPage(session.Owner, ParseCommentThreadsResponse(commentsRoot, videoId.Value, sort));
 
-        // {
         var newestToken = FindSortContinuationToken(commentsRoot, "Newest");
         if (string.IsNullOrEmpty(newestToken))
             return ModelBinding.AttachPage(session.Owner, ParseCommentThreadsResponse(commentsRoot, videoId.Value, sort));
@@ -53,7 +52,6 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
         return ModelBinding.AttachPage(session.Owner, ParseCommentThreadsResponse(newestDoc.RootElement, videoId.Value, sort));
-        // }
     }
 
     public async Task<Page<CommentThread, CommentThreadsContinuation>> GetThreadsPageAsync(
@@ -537,7 +535,7 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
         return null;
     }
 
-    private static string? FindSortContinuationToken(JsonElement root, string sortName)
+    internal static string? FindSortContinuationToken(JsonElement root, string sortName)
     {
         if (!root.TryGetProperty("onResponseReceivedEndpoints", out var endpoints) ||
             endpoints.ValueKind != JsonValueKind.Array) return null;
@@ -555,23 +553,43 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
                     sortMenu.TryGetProperty("sortFilterSubMenuRenderer", out var sfsr) &&
                     sfsr.TryGetProperty("subMenuItems", out var subItems) &&
                     subItems.ValueKind == JsonValueKind.Array)
-                    foreach (var subItem in from subItem in subItems.EnumerateArray()
-                             let title = subItem.GetText("title")
-                             where title.Contains(sortName, StringComparison.OrdinalIgnoreCase)
-                             select subItem)
+                {
+                    JsonElement? unselectedItem = null;
+                    foreach (var subItem in subItems.EnumerateArray())
                     {
-                        var (tok, _) = subItem.ExtractContinuation();
-                        if (!string.IsNullOrEmpty(tok))
-                            return tok;
+                        if (subItem.GetText("title").Contains(sortName, StringComparison.OrdinalIgnoreCase))
+                        {
+                            var token = ExtractSortMenuItemToken(subItem);
+                            if (!string.IsNullOrEmpty(token))
+                                return token;
+                        }
 
-                        if (!subItem.TryGetProperty("serviceEndpoint", out var se)) continue;
-                        var (tok2, _) = se.ExtractContinuation();
-                        if (!string.IsNullOrEmpty(tok2))
-                            return tok2;
+                        var isSelected = subItem.TryGetProperty("selected", out var selected) &&
+                                         selected.ValueKind == JsonValueKind.True;
+                        if (!isSelected && unselectedItem is null)
+                            unselectedItem = subItem;
                     }
+
+                    if (unselectedItem is not { } fallback) continue;
+                    var fallbackToken = ExtractSortMenuItemToken(fallback);
+                    if (!string.IsNullOrEmpty(fallbackToken))
+                        return fallbackToken;
+                }
         }
 
         return null;
+    }
+
+    private static string? ExtractSortMenuItemToken(JsonElement subItem)
+    {
+        var (token, _) = subItem.ExtractContinuation();
+        if (!string.IsNullOrEmpty(token))
+            return token;
+
+        if (!subItem.TryGetProperty("serviceEndpoint", out var serviceEndpoint))
+            return null;
+        var (serviceToken, _) = serviceEndpoint.ExtractContinuation();
+        return string.IsNullOrEmpty(serviceToken) ? null : serviceToken;
     }
 
     internal static Page<CommentThread, CommentThreadsContinuation> ParseCommentThreadsResponse(
