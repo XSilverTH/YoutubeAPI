@@ -747,6 +747,48 @@ public class ParserTests
         Assert.NotNull(result.Video.PublishedAt);
     }
 
+    [Theory]
+    [InlineData("1.2M views", 1_200_000L)]
+    [InlineData("45K views", 45_000L)]
+    [InlineData("1 view", 1L)]
+    [InlineData("No views", 0L)]
+    public void ParseLockupViewModelExtractsViewCount(string viewText, long expectedViews)
+    {
+        var json = $$$"""
+            {
+              "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+              "contentId": "dQw4w9WgXcQ",
+              "metadata": {
+                "lockupMetadataViewModel": {
+                  "title": {"content": "Video"},
+                  "metadata": {
+                    "contentMetadataViewModel": {
+                      "metadataRows": [{
+                        "metadataParts": [{
+                          "text": {"content": "Channel 5"},
+                          "endpoint": {"browseEndpoint": {"browseId": "UC1234567890123456789012"}}
+                        }]
+                      }, {
+                        "metadataParts": [
+                          {"text": {"content": "{{{viewText}}}"}},
+                          {"text": {"content": "3 days ago"}}
+                        ]
+                      }]
+                    }
+                  }
+                }
+              }
+            }
+            """;
+        using var doc = JsonDocument.Parse(json);
+
+        var result = Assert.IsType<YoutubeAPI.Models.Search.VideoSearchResult>(
+            SearchHandler.ParseLockupViewModel(doc.RootElement));
+
+        Assert.Equal(expectedViews, result.Video.Statistics.ViewCount);
+        Assert.Equal("3 days ago", result.Video.PublishedText);
+    }
+
 
     [Fact]
     public void ParsePlaybackProgressReadsClassicRendererAndSeparateResumePosition()

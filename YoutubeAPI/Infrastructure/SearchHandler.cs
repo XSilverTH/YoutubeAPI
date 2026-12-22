@@ -234,7 +234,9 @@ internal sealed class SearchHandler(InnerTubeSession session) : IYouTubeSearchHa
         var publishedAt = InnerTubeElement.ParseRelativeDate(publishedText);
 
         var viewCountText = vr.GetText("viewCountText");
-        var viewCount = InnerTubeElement.ParseCount(viewCountText);
+        if (string.IsNullOrWhiteSpace(viewCountText))
+            viewCountText = vr.GetText("shortViewCountText");
+        var viewCount = ParseViewCountText(viewCountText);
 
         var isShort = IsShortVideo(vr, duration);
         var stats = new VideoStatistics(viewCount, null, null);
@@ -351,7 +353,7 @@ internal sealed class SearchHandler(InnerTubeSession session) : IYouTubeSearchHa
 
         var metadata = lockup.GetPropertyOrDefault("metadata").GetPropertyOrDefault("lockupMetadataViewModel");
         var title = metadata.GetPropertyOrDefault("title").GetText();
-        var publication = ParseLockupPublication(metadata);
+        var (publication, viewCount) = ParseLockupMetadataDetails(metadata);
         var thumbnails = lockup.GetPropertyOrDefault("contentImage").GetThumbnails();
 
         var isShort = contentType.Equals("LOCKUP_CONTENT_TYPE_SHORTS", StringComparison.OrdinalIgnoreCase) ||
@@ -406,7 +408,7 @@ internal sealed class SearchHandler(InnerTubeSession session) : IYouTubeSearchHa
                 publication.PublishedText,
                 publication.PublishedAt,
                 isShort,
-                new VideoStatistics(null, null, null))
+                new VideoStatistics(viewCount, null, null))
             {
                 Channels = channels,
                 PlaybackProgress = InnerTubeElement.ParsePlaybackProgress(lockup)
@@ -478,14 +480,18 @@ internal sealed class SearchHandler(InnerTubeSession session) : IYouTubeSearchHa
             null);
     }
 
-    private static (string? PublishedText, DateTimeOffset? PublishedAt) ParseLockupPublication(
-        JsonElement metadata)
+    private static ((string? PublishedText, DateTimeOffset? PublishedAt) Publication, long? ViewCount)
+        ParseLockupMetadataDetails(JsonElement metadata)
     {
         if (!metadata.TryGetProperty("metadata", out var metadataNode) ||
             !metadataNode.TryGetProperty("contentMetadataViewModel", out var contentMetadata) ||
             !contentMetadata.TryGetProperty("metadataRows", out var rows) ||
             rows.ValueKind != JsonValueKind.Array)
-            return (null, null);
+            return ((null, null), null);
+
+        string? publishedText = null;
+        DateTimeOffset? publishedAt = null;
+        long? viewCount = null;
 
         foreach (var row in rows.EnumerateArray())
         {
@@ -495,14 +501,38 @@ internal sealed class SearchHandler(InnerTubeSession session) : IYouTubeSearchHa
             {
                 if (!part.TryGetProperty("text", out var text))
                     continue;
-                var publishedText = text.GetText();
-                var publishedAt = InnerTubeElement.ParseRelativeDate(publishedText);
-                if (publishedAt is not null)
-                    return (publishedText, publishedAt);
+                var value = text.GetText();
+                if (string.IsNullOrWhiteSpace(value))
+                    continue;
+
+                if (publishedAt is null)
+                {
+                    var parsedDate = InnerTubeElement.ParseRelativeDate(value);
+                    if (parsedDate is not null)
+                    {
+                        publishedText = value;
+                        publishedAt = parsedDate;
+                        continue;
+                    }
+                }
+
+                if (viewCount is null && value.Contains("view", StringComparison.OrdinalIgnoreCase))
+                    viewCount = ParseViewCountText(value);
             }
         }
 
-        return (null, null);
+        return ((publishedText, publishedAt), viewCount);
+    }
+
+    private static long? ParseViewCountText(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+            return null;
+
+        if (text.Trim().Equals("No views", StringComparison.OrdinalIgnoreCase))
+            return 0;
+
+        return InnerTubeElement.ParseCount(text);
     }
 
     public static bool IsShortVideo(JsonElement vr, TimeSpan? duration = null)
