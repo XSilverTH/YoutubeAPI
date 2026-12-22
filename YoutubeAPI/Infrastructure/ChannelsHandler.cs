@@ -256,11 +256,45 @@ internal sealed class ChannelsHandler(InnerTubeSession session) : IYouTubeChanne
     private static IReadOnlyList<Thumbnail> ParseChannelBanners(JsonElement root)
     {
         if (!root.TryGetProperty("header", out var h)) return [];
-        var banners = h.GetThumbnails("banner");
+
+        var header = h;
+        if (h.TryGetProperty("pageHeaderRenderer", out var phr))
+            header = phr;
+        else if (h.TryGetProperty("c4TabbedHeaderRenderer", out var c4))
+            header = c4;
+        else if (h.TryGetProperty("carouselHeaderRenderer", out var chr))
+            header = chr;
+
+        if (header.ValueKind == JsonValueKind.Object)
+        {
+            if (header.TryGetProperty("pageHeaderViewModel", out var pageHeaderViewModel))
+                header = pageHeaderViewModel;
+            else if (header.TryGetProperty("content", out var content) &&
+                     content.TryGetProperty("pageHeaderViewModel", out pageHeaderViewModel))
+                header = pageHeaderViewModel;
+        }
+
+        if (header.ValueKind == JsonValueKind.Object &&
+            header.TryGetProperty("banner", out var banner))
+        {
+            if (banner.ValueKind == JsonValueKind.Object &&
+                banner.TryGetProperty("imageBannerViewModel", out var imageBannerVm))
+            {
+                var vmBanners = imageBannerVm.GetThumbnails("image");
+                if (vmBanners.Count > 0)
+                    return vmBanners;
+            }
+
+            var directBanners = banner.GetThumbnails();
+            if (directBanners.Count > 0)
+                return directBanners;
+        }
+
+        var banners = header.GetThumbnails("banner");
         if (banners.Count > 0)
             return banners;
 
-        banners = h.GetThumbnails("image");
+        banners = header.GetThumbnails("tvBanner");
         if (banners.Count > 0)
             return banners;
 
