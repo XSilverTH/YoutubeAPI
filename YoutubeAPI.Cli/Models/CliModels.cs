@@ -54,7 +54,16 @@ public sealed record PlaylistActionResult(
     VideoId? VideoId = null,
     [property: JsonPropertyName("itemId")]
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    PlaylistItemId? ItemId = null);
+    PlaylistItemId? ItemId = null,
+    [property: JsonPropertyName("action")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? Action = null,
+    [property: JsonPropertyName("sourcePlaylistId")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    PlaylistId? SourcePlaylistId = null,
+    [property: JsonPropertyName("addedItems")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    IReadOnlyList<YoutubeAPI.Models.Playlists.AddedPlaylistItem>? AddedItems = null);
 
 /// <summary>
 ///     Result of subscribing or unsubscribing from a channel.

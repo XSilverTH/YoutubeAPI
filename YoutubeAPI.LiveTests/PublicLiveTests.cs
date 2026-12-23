@@ -184,6 +184,45 @@ public class PublicLiveTests
             var imported = PlaylistItemsContinuation.Import(exported);
             var nextPage = await client.Playlists.GetItemsPageAsync(imported);
             Assert.NotNull(nextPage);
+            Assert.NotEmpty(nextPage.Items);
+        }
+    }
+
+    [Fact]
+    public async Task PlaylistsGetAsyncLiveReturnsRichMetadataViewsAndMixSupport()
+    {
+        if (!LiveTestEnvironment.IsPublicEnabled())
+            return;
+
+        using var client = new YouTubeClient();
+
+        // Podcast playlist with modern pageHeaderViewModel + views + continuationItemViewModel
+        var podcast = await client.Playlists.GetAsync(LiveTestEnvironment.KnownPlaylistId);
+        Assert.Equal(YoutubeAPI.Models.Enums.PlaylistKind.Podcast, podcast.Kind);
+        Assert.NotNull(podcast.Author);
+        Assert.NotNull(podcast.ItemCount);
+        Assert.NotEmpty(podcast.Views);
+
+        var latestView = podcast.Views.FirstOrDefault(v => v.Title.Equals("Latest", StringComparison.OrdinalIgnoreCase));
+        if (latestView is not null)
+        {
+            var sortedPage = await latestView.GetItemsPageAsync();
+            Assert.NotEmpty(sortedPage.Items);
+        }
+
+        // Auto-generated Mix playlist transparently via /next
+        var mixId = PlaylistId.ForVideoMix(new VideoId(LiveTestEnvironment.KnownPublicVideoId));
+        var mix = await client.Playlists.GetAsync(mixId);
+        Assert.Equal(YoutubeAPI.Models.Enums.PlaylistKind.Mix, mix.Kind);
+        Assert.True(mix.IsInfinite);
+        Assert.False(string.IsNullOrWhiteSpace(mix.Title));
+
+        var mixPage = await client.Playlists.GetItemsPageAsync(mixId);
+        Assert.NotEmpty(mixPage.Items);
+        if (mixPage.Next is not null)
+        {
+            var mixPage2 = await client.Playlists.GetItemsPageAsync(mixPage.Next);
+            Assert.NotEmpty(mixPage2.Items);
         }
     }
 

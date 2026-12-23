@@ -177,10 +177,15 @@ public static class TableFormatter
 
     public static void RenderPlaylists(IReadOnlyList<PlaylistSummary> items, string? next, TextWriter writer)
     {
-        var headers = new[] { "ID", "Title", "Author", "Items" };
+        var headers = new[] { "ID", "Title", "Kind", "Author", "Items", "Privacy" };
         var rows = items.Select(p => (IReadOnlyList<string>)
             [
-                p.Id.Value, p.Title, p.Author?.Title ?? "-", p.ItemCount?.ToString(CultureInfo.InvariantCulture) ?? "-"
+                p.Id.Value,
+                p.Title,
+                p.Kind.ToString(),
+                p.Author?.Title ?? "-",
+                p.ItemCount?.ToString(CultureInfo.InvariantCulture) ?? "-",
+                p.Privacy?.ToString() ?? "-"
             ])
             .ToList();
 
@@ -190,15 +195,33 @@ public static class TableFormatter
 
     public static void RenderPlaylistItems(IReadOnlyList<PlaylistItem> items, string? next, TextWriter writer)
     {
-        var headers = new[] { "Pos", "Item ID", "Video ID", "Title", "Available" };
+        var headers = new[] { "Pos", "Item ID", "Video ID", "Title", "Duration", "Available" };
         var rows = items.Select(item => (IReadOnlyList<string>)
         [
-            item.Position?.ToString(CultureInfo.InvariantCulture) ?? "-", item.Id?.Value ?? "-",
-            item.Video?.Id.Value ?? "-", item.DisplayTitle, item.IsAvailable ? "Yes" : "No"
+            item.Position?.ToString(CultureInfo.InvariantCulture) ?? "-",
+            item.Id?.Value ?? "-",
+            item.Video?.Id.Value ?? "-",
+            item.DisplayTitle,
+            FormatDuration(item.Video?.Duration),
+            item.IsAvailable ? "Yes" : "No"
         ]).ToList();
 
         RenderTable(headers, rows, writer);
         RenderContinuation(next, writer);
+    }
+
+    public static void RenderPlaylistMemberships(IReadOnlyList<PlaylistMembership> memberships, TextWriter writer)
+    {
+        var headers = new[] { "ID", "Title", "Privacy", "Status" };
+        var rows = memberships.Select(m => (IReadOnlyList<string>)
+        [
+            m.PlaylistId.Value,
+            m.Title,
+            m.Privacy?.ToString() ?? "-",
+            m.Status.ToString()
+        ]).ToList();
+
+        RenderTable(headers, rows, writer);
     }
 
     public static void RenderCommentThreads(IReadOnlyList<CommentThread> items, string? next, TextWriter writer)
@@ -438,9 +461,30 @@ public static class TableFormatter
     {
         writer.WriteLine($"ID:           {Safe(playlist.Id.Value)}");
         writer.WriteLine($"Title:        {Safe(playlist.Title)}");
-        writer.WriteLine($"Author:       {Safe(playlist.Author?.Title)}");
-        writer.WriteLine($"Item Count:   {playlist.ItemCount?.ToString(CultureInfo.InvariantCulture) ?? "-"}");
+        writer.WriteLine($"Kind:         {playlist.Kind}");
+        var authorText = playlist.Author is { } author
+            ? string.IsNullOrWhiteSpace(author.Handle) ? author.Title : $"{author.Title} ({author.Handle})"
+            : null;
+        writer.WriteLine($"Author:       {Safe(authorText)}");
+        writer.WriteLine($"Item Count:   {playlist.ItemCount?.ToString(CultureInfo.InvariantCulture) ?? (playlist.IsInfinite ? "Infinite" : "-")}");
+        if (playlist.ViewCount is { } views)
+            writer.WriteLine($"Views:        {views.ToString(CultureInfo.InvariantCulture)}");
+        if (!string.IsNullOrWhiteSpace(playlist.LastUpdatedText))
+            writer.WriteLine($"Updated:      {Safe(playlist.LastUpdatedText)}");
         writer.WriteLine($"Privacy:      {Safe(playlist.Privacy?.ToString())}");
+        if (playlist.UnavailableItemCount is > 0)
+            writer.WriteLine($"Unavailable:  {playlist.UnavailableItemCount.Value.ToString(CultureInfo.InvariantCulture)} hidden");
+        if (playlist.IsSaved is { } isSaved)
+            writer.WriteLine($"Saved:        {(isSaved ? "Yes" : "No")}");
+        var flags = new List<string>();
+        if (playlist.IsEditable) flags.Add("editable");
+        if (playlist.CanReorder) flags.Add("reorderable");
+        if (playlist.CanDelete) flags.Add("deletable");
+        if (playlist.IsInfinite) flags.Add("infinite");
+        if (flags.Count > 0)
+            writer.WriteLine($"Flags:        {string.Join(", ", flags)}");
+        if (playlist.Views.Count > 0)
+            writer.WriteLine($"Sort / Views: {string.Join(", ", playlist.Views.Select(v => v.IsSelected ? $"{Safe(v.Title)}*" : Safe(v.Title)))}");
     }
 
     public static void RenderPlaylist(Playlist playlist, TextWriter writer)

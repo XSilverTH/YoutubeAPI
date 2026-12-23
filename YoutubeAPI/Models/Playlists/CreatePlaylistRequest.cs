@@ -15,4 +15,7 @@ public sealed record CreatePlaylistRequest(
 {
     /// <summary>Optional video IDs to add atomically while creating the playlist.</summary>
     public IReadOnlyList<YoutubeAPI.Models.ValueTypes.VideoId>? InitialVideos { get; init; }
+
+    /// <summary>Optional existing playlist whose items should be copied into the newly created playlist.</summary>
+    public YoutubeAPI.Models.ValueTypes.PlaylistId? SourcePlaylist { get; init; }
 }

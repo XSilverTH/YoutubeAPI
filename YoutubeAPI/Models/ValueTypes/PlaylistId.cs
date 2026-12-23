@@ -33,6 +33,64 @@ public readonly record struct PlaylistId
     /// </summary>
     public string Value => field ?? string.Empty;
 
+    /// <summary>Gets the well-known playlist identifier for the authenticated user's Watch Later playlist.</summary>
+    public static PlaylistId WatchLater { get; } = new("WL", true);
+
+    /// <summary>Gets the well-known playlist identifier for the authenticated user's Liked Videos playlist.</summary>
+    public static PlaylistId LikedVideos { get; } = new("LL", true);
+
+    /// <summary>Gets whether this identifier refers to the Watch Later playlist.</summary>
+    public bool IsWatchLater => string.Equals(Value, "WL", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Gets whether this identifier refers to the Liked Videos playlist.</summary>
+    public bool IsLikedVideos => string.Equals(Value, "LL", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Gets whether this identifier refers to an auto-generated YouTube Mix / Radio playlist.</summary>
+    public bool IsMix => Value.StartsWith("RD", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    ///     Gets the playlist identifier for all uploads of the specified channel.
+    /// </summary>
+    public static PlaylistId ForChannelUploads(ChannelId channelId) =>
+        DeriveChannelPlaylist(channelId, "UU");
+
+    /// <summary>
+    ///     Gets the playlist identifier for long-form videos uploaded by the specified channel.
+    /// </summary>
+    public static PlaylistId ForChannelVideos(ChannelId channelId) =>
+        DeriveChannelPlaylist(channelId, "UULF");
+
+    /// <summary>
+    ///     Gets the playlist identifier for Shorts uploaded by the specified channel.
+    /// </summary>
+    public static PlaylistId ForChannelShorts(ChannelId channelId) =>
+        DeriveChannelPlaylist(channelId, "UUSH");
+
+    /// <summary>
+    ///     Gets the playlist identifier for live streams uploaded by the specified channel.
+    /// </summary>
+    public static PlaylistId ForChannelLiveStreams(ChannelId channelId) =>
+        DeriveChannelPlaylist(channelId, "UULV");
+
+    /// <summary>
+    ///     Gets the auto-generated YouTube Mix playlist identifier seeded from the specified video.
+    /// </summary>
+    public static PlaylistId ForVideoMix(VideoId videoId)
+    {
+        if (string.IsNullOrEmpty(videoId.Value))
+            throw new ArgumentException("A non-empty video ID is required to construct a video mix playlist ID.", nameof(videoId));
+
+        return new PlaylistId("RD" + videoId.Value, true);
+    }
+
+    private static PlaylistId DeriveChannelPlaylist(ChannelId channelId, string prefix)
+    {
+        if (channelId.Value.Length != 24 || !channelId.Value.StartsWith("UC", StringComparison.Ordinal))
+            throw new ArgumentException("A valid channel ID starting with 'UC' is required.", nameof(channelId));
+
+        return new PlaylistId(prefix + channelId.Value[2..], true);
+    }
+
     /// <summary>
     ///     Parses a playlist ID string or supported YouTube URL into a <see cref="PlaylistId" />.
     /// </summary>
