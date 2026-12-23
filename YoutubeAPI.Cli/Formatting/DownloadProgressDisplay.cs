@@ -14,8 +14,10 @@ internal static class DownloadProgressDisplay
         if (singleVideo)
         {
             var item = progress.Items.Count > 0 ? progress.Items[0] : null;
-            if (item is null || (item.BytesDownloaded == 0 && item.State is not (DownloadState.Muxing or DownloadState.PostProcessing or DownloadState.Completed or DownloadState.Failed or DownloadState.Cancelled)))
+            if (item is null || (item.BytesDownloaded == 0 && item.State is not (DownloadState.WaitingForLive or DownloadState.Muxing or DownloadState.PostProcessing or DownloadState.Completed or DownloadState.Failed or DownloadState.Cancelled)))
                 return "Preparing…";
+            if (item.State == DownloadState.WaitingForLive)
+                return $"{item.VideoId}  Waiting for live broadcast…";
             if (item.State is DownloadState.Completed or DownloadState.Failed or DownloadState.Cancelled)
                 return item.State.ToString();
             AppendItem(output, item, item.VideoId.ToString());
@@ -69,6 +71,8 @@ internal static class DownloadProgressDisplay
         {
             output.Append(item.State);
         }
+        if (item.RecordedDuration is { } recorded)
+            output.Append("  ").Append(recorded.ToString(@"hh\:mm\:ss", CultureInfo.InvariantCulture));
         if (item.BytesPerSecond > 0)
         {
             output.Append("  ").Append((item.BytesPerSecond / (1024d * 1024d)).ToString("0.0", CultureInfo.InvariantCulture)).Append(" MiB/s");

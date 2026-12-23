@@ -213,7 +213,49 @@ public sealed class Storyboard
 /// <param name="Height">The height of a frame in pixels.</param>
 /// <param name="Columns">The number of columns per sheet.</param>
 /// <param name="Rows">The number of rows per sheet.</param>
-public sealed record LiveStoryboard(string UrlTemplate, int Width, int Height, int Columns, int Rows);
+public sealed record LiveStoryboard(string UrlTemplate, int Width, int Height, int Columns, int Rows)
+{
+    [JsonIgnore]
+    internal StoryboardAssets? Assets { get; init; }
+
+    [JsonIgnore]
+    internal VideoId VideoId { get; init; }
+
+    /// <summary>Gets the number of frames contained in each live storyboard sheet.</summary>
+    [JsonIgnore]
+    public int FramesPerSheet => Columns * Rows;
+
+    /// <summary>Resolves the image URL for a given live sheet index.</summary>
+    public Uri GetSheetUrl(long sheetIndex)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(sheetIndex);
+        var query = UrlTemplate.IndexOf('?');
+        var pathEnd = query >= 0 ? query : UrlTemplate.Length;
+        var indexText = sheetIndex.ToString(CultureInfo.InvariantCulture);
+        var resolved = UrlTemplate.AsSpan(0, pathEnd).Contains("$M", StringComparison.Ordinal)
+            ? UrlTemplate[..pathEnd].Replace("$M", indexText, StringComparison.Ordinal) + UrlTemplate[pathEnd..]
+            : UrlTemplate;
+        return new Uri(resolved);
+    }
+
+    /// <summary>Downloads a live storyboard sheet by index into an open stream.</summary>
+    public Task DownloadSheetAsync(long sheetIndex, Stream destination, CancellationToken cancellationToken = default)
+    {
+        var assets = Assets ?? throw new InvalidOperationException(
+            "This live storyboard is not bound to a YouTubeClient. Use GetSheetUrl to retrieve the sheet URL directly.");
+        var sheet = new StoryboardSheet(assets, VideoId, (int)Math.Min(sheetIndex, int.MaxValue), 0, FramesPerSheet,
+            GetSheetUrl(sheetIndex), null);
+        return assets.DownloadSheetAsync(sheet, destination, cancellationToken);
+    }
+
+    /// <summary>Downloads a live storyboard sheet by index to a file.</summary>
+    public Task DownloadSheetAsync(long sheetIndex, string path, CancellationToken cancellationToken = default)
+    {
+        var self = this;
+        return StoryboardAssets.WriteFileAsync(path,
+            (destination, token) => self.DownloadSheetAsync(sheetIndex, destination, token), cancellationToken);
+    }
+}
 
 /// <summary>Describes one original image containing storyboard frames in a grid.</summary>
 public readonly struct StoryboardSheet

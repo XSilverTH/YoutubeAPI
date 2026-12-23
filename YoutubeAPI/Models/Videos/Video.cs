@@ -3,6 +3,7 @@ using YoutubeAPI.Infrastructure;
 using YoutubeAPI.Models.Common;
 using YoutubeAPI.Models.Comments;
 using YoutubeAPI.Models.Enums;
+using YoutubeAPI.Models.Live;
 using YoutubeAPI.Models.Streams;
 using YoutubeAPI.Models.ValueTypes;
 
@@ -22,6 +23,7 @@ public interface IVideo
     bool IsShort { get; }
     VideoStatistics Statistics { get; }
     VideoPlaybackProgress? PlaybackProgress { get; }
+    LiveBroadcastState LiveState => LiveBroadcastState.None;
 }
 
 /// <summary>Represents full metadata for a YouTube video.</summary>
@@ -61,6 +63,9 @@ public sealed record Video(
     /// <summary>Gets information cards and the end screen reported by the loaded YouTube responses.</summary>
     public VideoInteractivity Interactivity { get; init; } = VideoInteractivity.Empty;
 
+    /// <summary>Gets live broadcast or premiere metadata when this video is upcoming, live, or a completed live stream; otherwise <c>null</c>.</summary>
+    public LiveBroadcastDetails? LiveDetails { get; init; }
+
     /// <summary>Gets YouTube's Most replayed heatmap, if included with this video's metadata.</summary>
     /// <remarks>Reading this property never sends a request. Use <see cref="GetReplayHeatmapAsync"/> to surface watch-data request failures.</remarks>
     public VideoReplayHeatmap? ReplayHeatmap { get; init; }
@@ -92,6 +97,33 @@ public sealed record Video(
         Owner.RequireClient().Videos.GetTranscriptTracksAsync(Id, cancellationToken);
     public Task<StreamManifest> GetStreamManifestAsync(CancellationToken cancellationToken = default) =>
         Owner.RequireClient().Videos.GetStreamManifestAsync(Id, cancellationToken);
+    /// <summary>Gets and parses the live HLS/DASH stream manifest for this broadcast.</summary>
+    public Task<LiveStreamManifest> GetLiveStreamManifestAsync(CancellationToken cancellationToken = default) =>
+        Owner.RequireClient().Live.GetStreamManifestAsync(Id, cancellationToken);
+    /// <summary>Gets a fresh, uncached live broadcast status snapshot for this video.</summary>
+    public Task<LiveStatusSnapshot> GetLiveStatusAsync(CancellationToken cancellationToken = default) =>
+        Owner.RequireClient().Live.GetStatusAsync(Id, cancellationToken);
+    /// <summary>Polls until this upcoming live broadcast or premiere goes live.</summary>
+    public Task<LiveStatusSnapshot> WaitUntilLiveAsync(WaitUntilLiveOptions? options = null, CancellationToken cancellationToken = default) =>
+        Owner.RequireClient().Live.WaitUntilLiveAsync(Id, options, cancellationToken);
+    /// <summary>Streams real-time viewer, like, and title updates while this broadcast is live.</summary>
+    public IAsyncEnumerable<LiveMetadataUpdate> WatchLiveUpdatesAsync(CancellationToken cancellationToken = default) =>
+        Owner.RequireClient().Live.WatchMetadataUpdatesAsync(Id, cancellationToken);
+    /// <summary>Connects a live chat or live chat replay session for this video.</summary>
+    public Task<LiveChatSession> ConnectLiveChatAsync(LiveChatOptions? options = null, CancellationToken cancellationToken = default) =>
+        Owner.RequireClient().Live.ConnectChatAsync(Id, options, cancellationToken);
+    /// <summary>Streams live chat events in real time for this broadcast.</summary>
+    public IAsyncEnumerable<LiveChatEvent> StreamLiveChatAsync(LiveChatOptions? options = null, CancellationToken cancellationToken = default) =>
+        Owner.RequireClient().Live.StreamChatAsync(Id, options, cancellationToken);
+    /// <summary>Streams live chat events in real time using the requested chat mode.</summary>
+    public IAsyncEnumerable<LiveChatEvent> StreamLiveChatAsync(LiveChatMode mode, CancellationToken cancellationToken = default) =>
+        Owner.RequireClient().Live.StreamChatAsync(Id, mode, cancellationToken);
+    /// <summary>Streams live chat replay events for this completed live broadcast.</summary>
+    public IAsyncEnumerable<LiveChatEvent> GetLiveChatReplayAsync(TimeSpan? startOffset = null, LiveChatMode mode = LiveChatMode.TopChat, CancellationToken cancellationToken = default) =>
+        Owner.RequireClient().Live.GetChatReplayAsync(Id, startOffset, mode, cancellationToken);
+    /// <summary>Sends a text message into this active live broadcast's chat (requires authentication).</summary>
+    public Task<LiveChatTextMessage?> SendLiveChatMessageAsync(string message, CancellationToken cancellationToken = default) =>
+        Owner.RequireClient().Live.SendChatMessageAsync(Id, message, cancellationToken);
     /// <summary>Gets YouTube's seek preview metadata without downloading any image sheets.</summary>
     public Task<StoryboardManifest> GetStoryboardManifestAsync(CancellationToken cancellationToken = default) =>
         Owner.RequireClient().Videos.GetStoryboardManifestAsync(Id, cancellationToken);

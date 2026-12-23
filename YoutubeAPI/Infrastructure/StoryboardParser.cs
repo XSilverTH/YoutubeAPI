@@ -24,7 +24,7 @@ internal static class StoryboardParser
         var levels = Property(storyboards, "playerStoryboardSpecRenderer") is { ValueKind: not JsonValueKind.Undefined } vod
             ? ParseLevels(id, StringProperty(vod, "spec"), duration, assets) : [];
         var live = Property(storyboards, "playerLiveStoryboardSpecRenderer") is { ValueKind: not JsonValueKind.Undefined } livestream
-            ? ParseLive(StringProperty(livestream, "spec")) : null;
+            ? ParseLive(id, StringProperty(livestream, "spec"), assets) : null;
         return new StoryboardManifest(id, duration, levels, live, assets);
     }
 
@@ -64,13 +64,17 @@ internal static class StoryboardParser
         return levels.ToArray();
     }
 
-    private static LiveStoryboard ParseLive(string? spec)
+    private static LiveStoryboard ParseLive(VideoId id, string? spec, StoryboardAssets assets)
     {
         var fields = spec?.Split('#');
         if (fields is not { Length: 5 } || !TryImageUrl(fields[0], out var url) ||
             !TryGrid(fields[1], fields[2], fields[3], fields[4], out var width, out var height, out var columns, out var rows))
             throw new YouTubeProtocolException("The live player storyboard specification is malformed.");
-        return new LiveStoryboard(url.AbsoluteUri, width, height, columns, rows);
+        return new LiveStoryboard(url.AbsoluteUri, width, height, columns, rows)
+        {
+            Assets = assets,
+            VideoId = id
+        };
     }
 
     private static string WithSignature(ReadOnlySpan<char> query, string signature)

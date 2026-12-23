@@ -1,5 +1,7 @@
 using Xunit;
 using YoutubeAPI.Models.Continuations;
+using YoutubeAPI.Models.Enums;
+using YoutubeAPI.Models.Live;
 using YoutubeAPI.Models.Search;
 using YoutubeAPI.Models.ValueTypes;
 
@@ -253,5 +255,48 @@ public class PublicLiveTests
             var repliesPage = await client.Posts.GetCommentRepliesPageAsync(imported);
             Assert.NotNull(repliesPage);
         }
+    }
+
+    [Fact]
+    public async Task LiveSearchChannelLiveTabMetadataUpdatesAndChatWorkLive()
+    {
+        if (!LiveTestEnvironment.IsPublicEnabled())
+            return;
+
+        using var client = new YouTubeClient();
+
+        // 1. Live search filter
+        var liveSearch = await client.Search.GetPageAsync("lofi", SearchKind.Live);
+        Assert.NotEmpty(liveSearch.Items);
+
+        // 2. Channel Live tab & active live streams (Lofi Girl)
+        const string lofiGirlChannelId = "UCSJ4gkVC6NrvII8umztf0Ow";
+        var liveTab = await client.Channels.GetLiveStreamsPageAsync(lofiGirlChannelId);
+        Assert.NotEmpty(liveTab.Items);
+        var activeStreams = await client.Channels.GetActiveLiveStreamsAsync(lofiGirlChannelId);
+        Assert.NotEmpty(activeStreams);
+        Assert.All(activeStreams, s => Assert.Equal(LiveBroadcastState.Live, s.LiveState));
+
+        var activeVideo = await client.Channels.GetActiveLiveStreamAsync(lofiGirlChannelId);
+        Assert.NotNull(activeVideo);
+        Assert.Equal(LiveBroadcastState.Live, activeVideo!.LiveState);
+
+        var targetId = activeStreams[0].Id;
+
+        // 3. Real-time metadata update
+        var update = await client.Live.GetMetadataUpdateAsync(targetId);
+        Assert.Equal(targetId, update.VideoId);
+        Assert.True(update.IsLive);
+
+        // 4. Live chat streaming (read first few events)
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var events = new List<LiveChatEvent>();
+        await foreach (var evt in client.Live.StreamChatAsync(targetId, LiveChatMode.TopChat, cts.Token))
+        {
+            events.Add(evt);
+            if (events.Count >= 3)
+                break;
+        }
+        Assert.NotEmpty(events);
     }
 }

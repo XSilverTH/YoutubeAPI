@@ -2,6 +2,7 @@ using System.CommandLine;
 using YoutubeAPI.Cli.Configuration;
 using YoutubeAPI.Cli.Options;
 using YoutubeAPI.Downloads;
+using YoutubeAPI.Models.Live;
 using YoutubeAPI.Models.Streams;
 using static YoutubeAPI.Cli.Commands.CommandRuntime;
 
@@ -46,6 +47,11 @@ internal static class DownloadCommands
         var overwrite = new Option<bool>("--overwrite") { Description = "Replace existing files." };
         var skipExisting = new Option<bool>("--skip-existing") { Description = "Skip existing files." };
         var failFast = new Option<bool>("--fail-fast") { Description = "Stop scheduling downloads after a failure." };
+        var liveFromStart = new Option<bool>("--live-from-start") { Description = "Record live streams from the start of the DVR window when available." };
+        var waitForLive = new Option<bool>("--wait-for-live") { Description = "Wait for upcoming live streams or premieres to start before recording." };
+        var liveDuration = new Option<string?>("--live-duration") { Description = "Maximum duration to record a live stream (e.g. 30s, 5m, 00:10:00)." };
+        var writeLiveChat = new Option<bool>("--write-live-chat") { Description = "Archive live chat (or live chat replay for ended streams) to a .live_chat.ndjson sidecar." };
+        var liveChatMode = new Option<string>("--live-chat-mode") { DefaultValueFactory = _ => "all", Description = "Chat view when archiving live chat: top or all." };
         command.Arguments.Add(targets);
         command.Options.Add(quality); command.Options.Add(audio); command.Options.Add(audioFormat); command.Options.Add(subtitles);
         command.Options.Add(subtitleLanguageOption);
@@ -57,6 +63,8 @@ internal static class DownloadCommands
         command.Options.Add(noFallback); command.Options.Add(videoCodec); command.Options.Add(audioCodec);
         command.Options.Add(videoItag); command.Options.Add(audioItag);
         command.Options.Add(overwrite); command.Options.Add(skipExisting); command.Options.Add(failFast);
+        command.Options.Add(liveFromStart); command.Options.Add(waitForLive); command.Options.Add(liveDuration);
+        command.Options.Add(writeLiveChat); command.Options.Add(liveChatMode);
         command.SetAction(async (parse, token) =>
         {
             PaginationOptions.ValidateScope(parse);
@@ -114,6 +122,22 @@ internal static class DownloadCommands
             if (languages is { Length: 0 })
                 throw new ArgumentException("--sub-langs requires at least one language tag.");
             IReadOnlyList<string>? subtitleLanguages = languages ?? (parse.GetValue(subtitles) ? AllSubtitleLanguages : null);
+            var fromStart = parse.GetValue(liveFromStart);
+            var waitLive = parse.GetValue(waitForLive);
+            var liveDurRaw = parse.GetValue(liveDuration);
+            TimeSpan? maxLiveDuration = liveDurRaw is null ? null : LiveCommands.ParseDuration(liveDurRaw, "--live-duration");
+            var archiveChat = parse.GetValue(writeLiveChat);
+            var chatMode = LiveCommands.ParseChatMode(parse.GetValue(liveChatMode) ?? "all");
+            var liveOptions = fromStart || waitLive || maxLiveDuration.HasValue || archiveChat
+                ? new LiveDownloadOptions
+                {
+                    FromStart = fromStart,
+                    WaitForLive = waitLive,
+                    MaxDuration = maxLiveDuration,
+                    WriteLiveChat = archiveChat,
+                    LiveChatMode = chatMode
+                }
+                : null;
             var downloadOptions = new DownloadOptions
             {
                 Mode = audioOnly ? DownloadMode.AudioOnly : DownloadMode.Combined,
@@ -133,7 +157,8 @@ internal static class DownloadCommands
                 EmbedSubtitles = parse.GetValue(embedSubs),
                 EmbedThumbnail = parse.GetValue(embedThumbnail),
                 KeepPartialOnInterruption = parse.GetValue(keepPartial),
-                MaxRetries = retryCount
+                MaxRetries = retryCount,
+                Live = liveOptions
             };
             using var client = CreateClient(global);
             return await DownloadRunner.ExecuteAsync(

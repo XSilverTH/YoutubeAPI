@@ -112,12 +112,101 @@ internal static class Ffmpeg
     internal static async Task RunAsync(string executable, MediaSelection selection, IReadOnlyList<string> inputs,
         IReadOnlyList<(string Path, string Language)> subtitles, string? thumbnail, string output, DownloadOptions options, CancellationToken token)
     {
+        await ExecuteProcessAsync(executable, BuildArguments(selection, inputs, subtitles, thumbnail, output, options), token)
+            .ConfigureAwait(false);
+    }
+
+    internal static async Task RunLiveRemuxAsync(
+        string executable,
+        IReadOnlyList<string> inputs,
+        string extension,
+        bool audioOnly,
+        string? audioFormat,
+        string? thumbnail,
+        string output,
+        CancellationToken token)
+    {
+        var format = extension.ToLowerInvariant();
+        var args = new List<string> { "-nostdin", "-hide_banner", "-loglevel", "error", "-y" };
+        foreach (var input in inputs)
+        {
+            args.Add("-i");
+            args.Add(input);
+        }
+
+        var thumbnailIndex = inputs.Count;
+        if (!string.IsNullOrWhiteSpace(thumbnail) && format != "mkv")
+        {
+            args.Add("-i");
+            args.Add(thumbnail);
+        }
+
+        if (audioOnly)
+        {
+            args.Add("-vn");
+            args.Add("-map");
+            args.Add(inputs.Count == 1 ? "0:a:0" : "1:a:0");
+        }
+        else if (inputs.Count == 1)
+        {
+            args.Add("-map"); args.Add("0:v:0?");
+            args.Add("-map"); args.Add("0:a:0?");
+            args.Add("-c:v:0"); args.Add("copy");
+        }
+        else
+        {
+            args.Add("-map"); args.Add("0:v:0");
+            args.Add("-map"); args.Add("1:a:0");
+            args.Add("-c:v:0"); args.Add("copy");
+        }
+
+        var requestedAudio = MediaSelection.NormalizeAudioFormat(audioFormat);
+        args.Add("-c:a");
+        args.Add(requestedAudio switch
+        {
+            null => "copy",
+            "mp3" => "libmp3lame",
+            "m4a" => "aac",
+            "opus" => "libopus",
+            "flac" => "flac",
+            _ => throw new ArgumentException("Unsupported audio format.", nameof(audioFormat))
+        });
+
+        if (format is "mp4" or "m4a" && requestedAudio is null)
+        {
+            args.Add("-bsf:a");
+            args.Add("aac_adtstoasc");
+        }
+
+        if (format is "mp4" or "m4a")
+        {
+            args.Add("-movflags");
+            args.Add("+faststart");
+        }
+
+        if (!string.IsNullOrWhiteSpace(thumbnail) && format is "mp4" or "m4a" or "mp3" or "flac")
+        {
+            args.Add("-map"); args.Add($"{thumbnailIndex}:0");
+            var attachedIdx = audioOnly ? 0 : 1;
+            args.Add($"-c:v:{attachedIdx}"); args.Add("mjpeg");
+            args.Add($"-disposition:v:{attachedIdx}"); args.Add("attached_pic");
+        }
+
+        args.Add("-f");
+        args.Add(format switch { "m4a" => "ipod", "mkv" => "matroska", _ => format });
+        args.Add(output);
+
+        await ExecuteProcessAsync(executable, args, token).ConfigureAwait(false);
+    }
+
+    private static async Task ExecuteProcessAsync(string executable, IReadOnlyList<string> arguments, CancellationToken token)
+    {
         token.ThrowIfCancellationRequested();
         var start = new ProcessStartInfo(executable)
         {
             UseShellExecute = false, RedirectStandardError = true, RedirectStandardOutput = true, CreateNoWindow = true
         };
-        foreach (var arg in BuildArguments(selection, inputs, subtitles, thumbnail, output, options)) start.ArgumentList.Add(arg);
+        foreach (var arg in arguments) start.ArgumentList.Add(arg);
         using var process = new Process { StartInfo = start };
         if (!process.Start()) throw new InvalidOperationException("Could not start ffmpeg.");
         var diagnostics = new StringBuilder();

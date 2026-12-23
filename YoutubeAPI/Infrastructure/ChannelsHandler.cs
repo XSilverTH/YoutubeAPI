@@ -12,9 +12,15 @@ using YoutubeAPI.Models.Videos;
 
 namespace YoutubeAPI.Infrastructure;
 
-internal sealed class ChannelsHandler(InnerTubeSession session, IYouTubePostsHandler? postsHandler = null) : IYouTubeChannelsHandler
+internal sealed class ChannelsHandler(
+    InnerTubeSession session,
+    IYouTubePostsHandler? postsHandler = null,
+    IYouTubeVideosHandler? videosHandler = null) : IYouTubeChannelsHandler
 {
+    private const string ChannelLiveTabParams = "EgdzdHJlYW1z8gYECgJ6AA==";
+
     private readonly IYouTubePostsHandler _postsHandler = postsHandler ?? new PostsHandler(session);
+    private readonly IYouTubeVideosHandler _videosHandler = videosHandler ?? new VideosHandler(session);
     public async Task<Channel> GetAsync(ChannelReference channel, CancellationToken cancellationToken)
     {
         var resolvedChannelId = await session.ResolveChannelIdAsync(channel, cancellationToken).ConfigureAwait(false);
@@ -134,6 +140,132 @@ internal sealed class ChannelsHandler(InnerTubeSession session, IYouTubePostsHan
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
         return ModelBinding.AttachPage(session.Owner, ParseChannelVideosResponse(doc.RootElement, continuation.Channel, continuation.Sort));
+    }
+
+    public async Task<Page<VideoSummary, ChannelLiveStreamsContinuation>> GetLiveStreamsPageAsync(
+        ChannelReference channel,
+        ChannelVideoSort sort,
+        CancellationToken cancellationToken)
+    {
+        var resolvedChannelId = await session.ResolveChannelIdAsync(channel, cancellationToken).ConfigureAwait(false);
+        var browseId = resolvedChannelId.Value;
+        using var doc = await session.PostInnerTubeAsync(
+            "browse",
+            writer =>
+            {
+                writer.WriteString("browseId", browseId);
+                writer.WriteString("params", ChannelLiveTabParams);
+            },
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+
+        var root = doc.RootElement;
+        TryCacheChannelFromBrowse(root, channel, resolvedChannelId);
+
+        if (!TryGetSelectedTab(root, out var selectedTab, out var selectedTitle))
+            return new Page<VideoSummary, ChannelLiveStreamsContinuation>([], null);
+
+        if (!string.IsNullOrWhiteSpace(selectedTitle) &&
+            !selectedTitle.Equals("Live", StringComparison.OrdinalIgnoreCase))
+        {
+            return new Page<VideoSummary, ChannelLiveStreamsContinuation>([], null);
+        }
+
+        if (sort == ChannelVideoSort.Newest)
+        {
+            return ModelBinding.AttachPage(session.Owner,
+                ParseChannelLiveStreamsResponse(selectedTab, browseId, sort));
+        }
+
+        var sortTarget = sort == ChannelVideoSort.Popular ? "Popular" : "Oldest";
+        var sortContinuationToken = FindSortContinuationToken(root, sortTarget);
+        if (string.IsNullOrEmpty(sortContinuationToken))
+        {
+            throw new ResourceUnavailableException(
+                $"Channel '{channel.Value}' does not support the '{sort}' live stream sort.");
+        }
+
+        using var sortedDoc = await session.PostInnerTubeAsync(
+            "browse",
+            writer => writer.WriteString("continuation", sortContinuationToken),
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+
+        return ModelBinding.AttachPage(session.Owner,
+            ParseChannelLiveStreamsResponse(sortedDoc.RootElement, browseId, sort));
+    }
+
+    public async Task<Page<VideoSummary, ChannelLiveStreamsContinuation>> GetLiveStreamsPageAsync(
+        ChannelLiveStreamsContinuation continuation,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(continuation);
+
+        using var doc = await session.PostInnerTubeAsync(
+            "browse",
+            writer => { writer.WriteString("continuation", continuation.Token); },
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+
+        return ModelBinding.AttachPage(session.Owner,
+            ParseChannelLiveStreamsResponse(doc.RootElement, continuation.Channel, continuation.Sort));
+    }
+
+    public async Task<Video?> GetActiveLiveStreamAsync(
+        ChannelReference channel,
+        CancellationToken cancellationToken)
+    {
+        var resolvedChannelId = await session.ResolveChannelIdAsync(channel, cancellationToken).ConfigureAwait(false);
+        var liveUrl = $"https://www.youtube.com/channel/{resolvedChannelId.Value}/live";
+
+        try
+        {
+            using var doc = await session.PostInnerTubeAsync(
+                "navigation/resolve_url",
+                writer => writer.WriteString("url", liveUrl),
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+
+            if (doc.RootElement.TryGetProperty("endpoint", out var endpoint) &&
+                endpoint.TryGetProperty("watchEndpoint", out var watch) &&
+                watch.TryGetProperty("videoId", out var vidEl) &&
+                VideoId.TryParse(vidEl.GetString(), out var videoId))
+            {
+                var video = await _videosHandler.GetAsync(videoId, cancellationToken).ConfigureAwait(false);
+                if (video.LiveState == LiveBroadcastState.Live)
+                    return video;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (YouTubeException)
+        {
+            // Fall back to checking the Live tab below.
+        }
+
+        var active = await GetActiveLiveStreamsAsync(ChannelReference.FromId(resolvedChannelId), cancellationToken)
+            .ConfigureAwait(false);
+        if (active.Count == 0)
+            return null;
+
+        return await _videosHandler.GetAsync(active[0].Id, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<IReadOnlyList<VideoSummary>> GetActiveLiveStreamsAsync(
+        ChannelReference channel,
+        CancellationToken cancellationToken)
+    {
+        var page = await GetLiveStreamsPageAsync(channel, ChannelVideoSort.Newest, cancellationToken)
+            .ConfigureAwait(false);
+        if (page.Items.Count == 0)
+            return [];
+
+        var active = new List<VideoSummary>();
+        foreach (var item in page.Items)
+        {
+            if (item.LiveState == LiveBroadcastState.Live)
+                active.Add(item);
+        }
+
+        return active;
     }
 
     public async Task<Page<PlaylistSummary, ChannelPlaylistsContinuation>> GetPlaylistsPageAsync(
@@ -398,42 +530,159 @@ internal sealed class ChannelsHandler(InnerTubeSession session, IYouTubePostsHan
             if (tab.TryGetProperty("tabRenderer", out var tabRenderer) &&
                 tabRenderer.TryGetProperty("content", out var tabContent) &&
                 tabContent.TryGetProperty("richGridRenderer", out var richGrid) &&
-                richGrid.TryGetProperty("header", out var gridHeader) &&
-                gridHeader.TryGetProperty("chipBarViewModel", out var cbvm) &&
-                cbvm.TryGetProperty("chips", out var chips) &&
-                chips.ValueKind == JsonValueKind.Array)
-                foreach (var chip in chips.EnumerateArray())
-                    if (chip.TryGetProperty("chipViewModel", out var chipVm) &&
-                        chipVm.TryGetProperty("tapCommand", out var tc) &&
-                        tc.TryGetProperty("innertubeCommand", out var itc) &&
-                        itc.TryGetProperty("showSheetCommand", out var ssc) &&
-                        ssc.TryGetProperty("panelLoadingStrategy", out var pls) &&
-                        pls.TryGetProperty("inlineContent", out var inc) &&
-                        inc.TryGetProperty("sheetViewModel", out var svm) &&
-                        svm.TryGetProperty("content", out var sheetContent) &&
-                        sheetContent.TryGetProperty("listViewModel", out var lvm) &&
-                        lvm.TryGetProperty("listItems", out var listItems) &&
-                        listItems.ValueKind == JsonValueKind.Array)
-                        foreach (var item in listItems.EnumerateArray())
-                            if (item.TryGetProperty("listItemViewModel", out var livm))
-                            {
-                                var title = livm.GetPropertyOrDefault("title").GetText();
-                                if (!title.Equals(targetSortTitle, StringComparison.OrdinalIgnoreCase)) continue;
-                                var onTap = livm.GetPropertyOrDefault("rendererContext")
-                                    .GetPropertyOrDefault("commandContext")
-                                    .GetPropertyOrDefault("onTap")
-                                    .GetPropertyOrDefault("innertubeCommand");
+                richGrid.TryGetProperty("header", out var gridHeader))
+            {
+                if (gridHeader.TryGetProperty("chipBarViewModel", out var cbvm) &&
+                    cbvm.TryGetProperty("chips", out var chips) &&
+                    chips.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var chip in chips.EnumerateArray())
+                    {
+                        if (!chip.TryGetProperty("chipViewModel", out var chipVm))
+                            continue;
 
-                                if (!onTap.TryGetProperty("commandExecutorCommand", out var cec) ||
-                                    !cec.TryGetProperty("commands", out var commands) ||
-                                    commands.ValueKind != JsonValueKind.Array) continue;
-                                foreach (var cmd in commands.EnumerateArray())
-                                    if (cmd.TryGetProperty("continuationCommand", out var contCmd) &&
-                                        contCmd.TryGetProperty("token", out var tok))
-                                        return tok.GetString();
-                            }
+                        var directTitle = chipVm.GetText("text");
+                        if (directTitle.Equals(targetSortTitle, StringComparison.OrdinalIgnoreCase) &&
+                            chipVm.TryGetProperty("tapCommand", out var directTap) &&
+                            directTap.TryGetProperty("innertubeCommand", out var directItc) &&
+                            directItc.TryGetProperty("continuationCommand", out var directCont) &&
+                            directCont.TryGetProperty("token", out var directTok) &&
+                            !string.IsNullOrEmpty(directTok.GetString()))
+                        {
+                            return directTok.GetString();
+                        }
+
+                        if (chipVm.TryGetProperty("tapCommand", out var tc) &&
+                            tc.TryGetProperty("innertubeCommand", out var itc) &&
+                            itc.TryGetProperty("showSheetCommand", out var ssc) &&
+                            ssc.TryGetProperty("panelLoadingStrategy", out var pls) &&
+                            pls.TryGetProperty("inlineContent", out var inc) &&
+                            inc.TryGetProperty("sheetViewModel", out var svm) &&
+                            svm.TryGetProperty("content", out var sheetContent) &&
+                            sheetContent.TryGetProperty("listViewModel", out var lvm) &&
+                            lvm.TryGetProperty("listItems", out var listItems) &&
+                            listItems.ValueKind == JsonValueKind.Array)
+                        {
+                            foreach (var item in listItems.EnumerateArray())
+                                if (item.TryGetProperty("listItemViewModel", out var livm))
+                                {
+                                    var title = livm.GetPropertyOrDefault("title").GetText();
+                                    if (!title.Equals(targetSortTitle, StringComparison.OrdinalIgnoreCase)) continue;
+                                    var onTap = livm.GetPropertyOrDefault("rendererContext")
+                                        .GetPropertyOrDefault("commandContext")
+                                        .GetPropertyOrDefault("onTap")
+                                        .GetPropertyOrDefault("innertubeCommand");
+
+                                    if (!onTap.TryGetProperty("commandExecutorCommand", out var cec) ||
+                                        !cec.TryGetProperty("commands", out var commands) ||
+                                        commands.ValueKind != JsonValueKind.Array) continue;
+                                    foreach (var cmd in commands.EnumerateArray())
+                                        if (cmd.TryGetProperty("continuationCommand", out var contCmd) &&
+                                            contCmd.TryGetProperty("token", out var tok))
+                                            return tok.GetString();
+                                }
+                        }
+                    }
+                }
+
+                if (gridHeader.TryGetProperty("feedFilterChipBarRenderer", out var ffcb) &&
+                    ffcb.TryGetProperty("contents", out var filterChips) &&
+                    filterChips.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var chip in filterChips.EnumerateArray())
+                    {
+                        if (!chip.TryGetProperty("chipCloudChipRenderer", out var ccr))
+                            continue;
+                        var title = ccr.GetText("text");
+                        if (!title.Equals(targetSortTitle, StringComparison.OrdinalIgnoreCase))
+                            continue;
+                        if (ccr.TryGetProperty("navigationEndpoint", out var nav) &&
+                            nav.TryGetProperty("continuationCommand", out var contCmd) &&
+                            contCmd.TryGetProperty("token", out var tok) &&
+                            !string.IsNullOrEmpty(tok.GetString()))
+                        {
+                            return tok.GetString();
+                        }
+                    }
+                }
+            }
 
         return null;
+    }
+
+    private static bool TryGetSelectedTab(JsonElement root, out JsonElement selectedTab, out string? title)
+    {
+        selectedTab = default;
+        title = null;
+
+        if (!root.TryGetProperty("contents", out var contents) ||
+            !contents.TryGetProperty("twoColumnBrowseResultsRenderer", out var twoCol) ||
+            !twoCol.TryGetProperty("tabs", out var tabs) ||
+            tabs.ValueKind != JsonValueKind.Array)
+        {
+            selectedTab = root;
+            return true;
+        }
+
+        foreach (var tab in tabs.EnumerateArray())
+        {
+            if (!tab.TryGetProperty("tabRenderer", out var tabRenderer))
+                continue;
+            if (tabRenderer.TryGetProperty("selected", out var sel) && sel.ValueKind == JsonValueKind.True)
+            {
+                selectedTab = tab;
+                title = tabRenderer.TryGetProperty("title", out var tEl) ? tEl.GetString() : null;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static Page<VideoSummary, ChannelLiveStreamsContinuation> ParseChannelLiveStreamsResponse(
+        JsonElement root,
+        string? channelRef,
+        ChannelVideoSort sort)
+    {
+        var items = new List<VideoSummary>();
+        string? continuationToken = null;
+        string? trackingParams = null;
+
+        CollectVideos(root, items, ref continuationToken, ref trackingParams);
+
+        if (ChannelId.TryParse(channelRef, out var fallbackId))
+        {
+            var fallbackChannel = new ChannelSummary(
+                fallbackId,
+                fallbackId.Value,
+                null,
+                new Uri($"https://www.youtube.com/channel/{fallbackId}"),
+                [],
+                false,
+                null);
+
+            for (var i = 0; i < items.Count; i++)
+            {
+                var updated = items[i];
+                if (updated.Channel.Id.Value == "UC0000000000000000000000")
+                    updated = updated with { Channel = fallbackChannel };
+                if (updated.LiveState == LiveBroadcastState.None)
+                    updated = updated with { LiveState = LiveBroadcastState.Ended };
+                items[i] = updated;
+            }
+        }
+        else
+        {
+            for (var i = 0; i < items.Count; i++)
+                if (items[i].LiveState == LiveBroadcastState.None)
+                    items[i] = items[i] with { LiveState = LiveBroadcastState.Ended };
+        }
+
+        var next = !string.IsNullOrEmpty(continuationToken)
+            ? new ChannelLiveStreamsContinuation(continuationToken, channelRef, sort, trackingParams)
+            : null;
+
+        return new Page<VideoSummary, ChannelLiveStreamsContinuation>(items, next);
     }
 
     private static Page<VideoSummary, ChannelVideosContinuation> ParseChannelVideosResponse(

@@ -1,5 +1,6 @@
 using YoutubeAPI.Downloads;
 using YoutubeAPI.Infrastructure;
+using YoutubeAPI.Models.Live;
 using YoutubeAPI.Models.Playlists;
 using YoutubeAPI.Models.ValueTypes;
 using YoutubeAPI.Models.Videos;
@@ -22,6 +23,10 @@ public interface IDownloadsClient
 
     /// <summary>Downloads an HTTP(S) image to the specified file without overwriting an existing file.</summary>
     Task<string> DownloadThumbnailAsync(Uri url, string path, CancellationToken cancellationToken = default);
+    /// <summary>Archives live chat or live chat replay events for a broadcast to a newline-delimited JSON (<c>.ndjson</c>) file.</summary>
+    Task<string> ArchiveLiveChatAsync(VideoId videoId, string path, LiveChatOptions? options = null, CancellationToken cancellationToken = default);
+    /// <summary>Archives live chat or live chat replay events for a broadcast to a newline-delimited JSON (<c>.ndjson</c>) file.</summary>
+    Task<string> ArchiveLiveChatAsync(string videoId, string path, LiveChatOptions? options = null, CancellationToken cancellationToken = default);
     Task<DownloadResult> DownloadAsync(VideoId videoId, DownloadOptions? options = null, CancellationToken cancellationToken = default);
     Task<DownloadResult> DownloadAsync(string videoId, DownloadOptions? options = null, CancellationToken cancellationToken = default);
     Task<DownloadBatchResult> DownloadBatchAsync(IEnumerable<VideoId> videoIds, DownloadOptions? options = null, DownloadBatchOptions? batchOptions = null, CancellationToken cancellationToken = default);
@@ -94,6 +99,20 @@ internal sealed class YouTubeDownloadsClient(YouTubeClient owner, InnerTubeSessi
         }
     }
 
+    public async Task<string> ArchiveLiveChatAsync(VideoId videoId, string path, LiveChatOptions? options = null, CancellationToken cancellationToken = default)
+    {
+        owner.ThrowIfDisposed();
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        var fullPath = Path.GetFullPath(path);
+        using var chatSession = await owner.Live.ConnectChatAsync(videoId, options, cancellationToken).ConfigureAwait(false);
+        await LiveChatArchive.WriteNdjsonAsync(chatSession.ReadEventsAsync(cancellationToken), fullPath, cancellationToken)
+            .ConfigureAwait(false);
+        return fullPath;
+    }
+
+    public Task<string> ArchiveLiveChatAsync(string videoId, string path, LiveChatOptions? options = null, CancellationToken cancellationToken = default) =>
+        ArchiveLiveChatAsync(VideoId.Parse(videoId), path, options, cancellationToken);
+
     public async Task<DownloadResult> DownloadAsync(VideoId id, DownloadOptions? options = null, CancellationToken cancellationToken = default)
     {
         var job = CreateJob(id, options);
@@ -119,7 +138,7 @@ internal sealed class YouTubeDownloadsClient(YouTubeClient owner, InnerTubeSessi
         owner.ThrowIfDisposed();
         return new DownloadPipeline(session.HttpClient, owner.Videos.GetAsync, owner.Videos.GetStreamManifestAsync,
             session.Options.TimeProvider, (id, token) => owner.Videos.GetStreamManifestAsync(id, false, token),
-            owner.Videos.GetStoryboardManifestAsync);
+            owner.Videos.GetStoryboardManifestAsync, owner.Live);
     }
     private async IAsyncEnumerable<VideoId> PlaylistVideos(PlaylistId id, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token = default)
     {

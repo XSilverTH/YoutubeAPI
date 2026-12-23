@@ -27,6 +27,28 @@ public interface IChannelsClient
     IAsyncEnumerable<VideoSummary> GetVideosAsync(
         string channel, ChannelVideoSort sort = ChannelVideoSort.Newest,
         CancellationToken cancellationToken = default);
+    Task<Page<VideoSummary, ChannelLiveStreamsContinuation>> GetLiveStreamsPageAsync(
+        ChannelReference channel, ChannelVideoSort sort = ChannelVideoSort.Newest,
+        CancellationToken cancellationToken = default);
+    Task<Page<VideoSummary, ChannelLiveStreamsContinuation>> GetLiveStreamsPageAsync(
+        string channel, ChannelVideoSort sort = ChannelVideoSort.Newest,
+        CancellationToken cancellationToken = default);
+    Task<Page<VideoSummary, ChannelLiveStreamsContinuation>> GetLiveStreamsPageAsync(
+        ChannelLiveStreamsContinuation continuation, CancellationToken cancellationToken = default);
+    IAsyncEnumerable<VideoSummary> GetLiveStreamsAsync(
+        ChannelReference channel, ChannelVideoSort sort = ChannelVideoSort.Newest,
+        CancellationToken cancellationToken = default);
+    IAsyncEnumerable<VideoSummary> GetLiveStreamsAsync(
+        string channel, ChannelVideoSort sort = ChannelVideoSort.Newest,
+        CancellationToken cancellationToken = default);
+    /// <summary>Gets the channel's currently active live stream, or <c>null</c> if the channel is not currently live.</summary>
+    Task<Video?> GetActiveLiveStreamAsync(ChannelReference channel, CancellationToken cancellationToken = default);
+    /// <summary>Gets the channel's currently active live stream, or <c>null</c> if the channel is not currently live.</summary>
+    Task<Video?> GetActiveLiveStreamAsync(string channel, CancellationToken cancellationToken = default);
+    /// <summary>Gets all currently active live streams on the channel (for channels hosting multiple concurrent broadcasts).</summary>
+    Task<IReadOnlyList<VideoSummary>> GetActiveLiveStreamsAsync(ChannelReference channel, CancellationToken cancellationToken = default);
+    /// <summary>Gets all currently active live streams on the channel (for channels hosting multiple concurrent broadcasts).</summary>
+    Task<IReadOnlyList<VideoSummary>> GetActiveLiveStreamsAsync(string channel, CancellationToken cancellationToken = default);
     Task<Page<PlaylistSummary, ChannelPlaylistsContinuation>> GetPlaylistsPageAsync(
         ChannelReference channel, CancellationToken cancellationToken = default);
     Task<Page<PlaylistSummary, ChannelPlaylistsContinuation>> GetPlaylistsPageAsync(
@@ -97,6 +119,45 @@ public sealed class YouTubeChannelsClient : IChannelsClient
         string channel, ChannelVideoSort sort = ChannelVideoSort.Newest,
         CancellationToken cancellationToken = default) =>
         GetVideosAsync(new ChannelReference(channel), sort, cancellationToken);
+
+    public Task<Page<VideoSummary, ChannelLiveStreamsContinuation>> GetLiveStreamsPageAsync(
+        ChannelReference channel, ChannelVideoSort sort = ChannelVideoSort.Newest,
+        CancellationToken cancellationToken = default) =>
+        _handler.GetLiveStreamsPageAsync(channel, sort, cancellationToken);
+
+    public Task<Page<VideoSummary, ChannelLiveStreamsContinuation>> GetLiveStreamsPageAsync(
+        string channel, ChannelVideoSort sort = ChannelVideoSort.Newest,
+        CancellationToken cancellationToken = default) =>
+        GetLiveStreamsPageAsync(new ChannelReference(channel), sort, cancellationToken);
+
+    public Task<Page<VideoSummary, ChannelLiveStreamsContinuation>> GetLiveStreamsPageAsync(
+        ChannelLiveStreamsContinuation continuation, CancellationToken cancellationToken = default) =>
+        _handler.GetLiveStreamsPageAsync(continuation, cancellationToken);
+
+    public IAsyncEnumerable<VideoSummary> GetLiveStreamsAsync(
+        ChannelReference channel, ChannelVideoSort sort = ChannelVideoSort.Newest,
+        CancellationToken cancellationToken = default) =>
+        PageItems.Stream<VideoSummary, ChannelLiveStreamsContinuation>(
+            token => _handler.GetLiveStreamsPageAsync(channel, sort, token),
+            (continuation, token) => _handler.GetLiveStreamsPageAsync(continuation, token),
+            cancellationToken);
+
+    public IAsyncEnumerable<VideoSummary> GetLiveStreamsAsync(
+        string channel, ChannelVideoSort sort = ChannelVideoSort.Newest,
+        CancellationToken cancellationToken = default) =>
+        GetLiveStreamsAsync(new ChannelReference(channel), sort, cancellationToken);
+
+    public Task<Video?> GetActiveLiveStreamAsync(ChannelReference channel, CancellationToken cancellationToken = default) =>
+        _handler.GetActiveLiveStreamAsync(channel, cancellationToken);
+
+    public Task<Video?> GetActiveLiveStreamAsync(string channel, CancellationToken cancellationToken = default) =>
+        GetActiveLiveStreamAsync(new ChannelReference(channel), cancellationToken);
+
+    public Task<IReadOnlyList<VideoSummary>> GetActiveLiveStreamsAsync(ChannelReference channel, CancellationToken cancellationToken = default) =>
+        _handler.GetActiveLiveStreamsAsync(channel, cancellationToken);
+
+    public Task<IReadOnlyList<VideoSummary>> GetActiveLiveStreamsAsync(string channel, CancellationToken cancellationToken = default) =>
+        GetActiveLiveStreamsAsync(new ChannelReference(channel), cancellationToken);
 
     public Task<Page<PlaylistSummary, ChannelPlaylistsContinuation>> GetPlaylistsPageAsync(
         ChannelReference channel, CancellationToken cancellationToken = default) =>

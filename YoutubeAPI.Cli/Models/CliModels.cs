@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using YoutubeAPI.Models.Enums;
+using YoutubeAPI.Models.Live;
 using YoutubeAPI.Models.ValueTypes;
 using YoutubeAPI.Models.Videos;
 
@@ -111,3 +112,7 @@ public sealed record PostActionResult(
 public sealed record TranslateResult(CommentId CommentId, string Text);
 
 public sealed record StoryboardFileResult(VideoId VideoId, string Path);
+
+public sealed record LiveChatArchiveResult(VideoId VideoId, string Path);
+
+public sealed record LiveChatSendResult(bool Success, VideoId VideoId, LiveChatTextMessage? Message);

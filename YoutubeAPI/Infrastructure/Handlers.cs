@@ -50,6 +50,17 @@ internal interface IYouTubeChannelsHandler
     Task<Page<VideoSummary, ChannelVideosContinuation>> GetVideosPageAsync(ChannelVideosContinuation continuation,
         CancellationToken cancellationToken);
 
+    Task<Page<VideoSummary, ChannelLiveStreamsContinuation>> GetLiveStreamsPageAsync(ChannelReference channel,
+        ChannelVideoSort sort, CancellationToken cancellationToken);
+
+    Task<Page<VideoSummary, ChannelLiveStreamsContinuation>> GetLiveStreamsPageAsync(
+        ChannelLiveStreamsContinuation continuation, CancellationToken cancellationToken);
+
+    Task<Video?> GetActiveLiveStreamAsync(ChannelReference channel, CancellationToken cancellationToken);
+
+    Task<IReadOnlyList<VideoSummary>> GetActiveLiveStreamsAsync(ChannelReference channel,
+        CancellationToken cancellationToken);
+
     Task<Page<PlaylistSummary, ChannelPlaylistsContinuation>> GetPlaylistsPageAsync(ChannelReference channel,
         CancellationToken cancellationToken);
 

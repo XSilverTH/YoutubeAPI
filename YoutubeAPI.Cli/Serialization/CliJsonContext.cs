@@ -10,6 +10,7 @@ using YoutubeAPI.Models.Common;
 using YoutubeAPI.Models.Continuations;
 using YoutubeAPI.Models.Enums;
 using YoutubeAPI.Models.Feeds;
+using YoutubeAPI.Models.Live;
 using YoutubeAPI.Models.Playlists;
 using YoutubeAPI.Models.Posts;
 using YoutubeAPI.Models.Search;
@@ -43,6 +44,9 @@ namespace YoutubeAPI.Cli.Serialization;
         typeof(JsonStringEnumConverter<ChannelVideoSort>),
         typeof(JsonStringEnumConverter<DownloadState>),
         typeof(JsonStringEnumConverter<FreeHypeStatus>),
+        typeof(JsonStringEnumConverter<LiveLatencyMode>),
+        typeof(JsonStringEnumConverter<LiveChatMode>),
+        typeof(JsonStringEnumConverter<LiveStreamProtocol>),
     ])]
 [JsonSerializable(typeof(HypeShelfOutput[]))]
 [JsonSerializable(typeof(HypeChartEntry[]))]
@@ -134,4 +138,37 @@ namespace YoutubeAPI.Cli.Serialization;
 [JsonSerializable(typeof(DownloadState))]
 [JsonSerializable(typeof(DownloadNdjsonLine))]
 [JsonSerializable(typeof(DownloadResult))]
+[JsonSerializable(typeof(LiveBroadcastDetails))]
+[JsonSerializable(typeof(LiveStatusSnapshot))]
+[JsonSerializable(typeof(LiveMetadataUpdate))]
+[JsonSerializable(typeof(IReadOnlyList<LiveMetadataUpdate>))]
+[JsonSerializable(typeof(LiveStreamManifest))]
+[JsonSerializable(typeof(LiveVideoVariant))]
+[JsonSerializable(typeof(LiveAudioVariant))]
+[JsonSerializable(typeof(LiveMediaPlaylist))]
+[JsonSerializable(typeof(LiveMediaSegment))]
+[JsonSerializable(typeof(LiveChatEvent))]
+[JsonSerializable(typeof(IReadOnlyList<LiveChatEvent>))]
+[JsonSerializable(typeof(LiveChatTextMessage))]
+[JsonSerializable(typeof(LiveChatSuperChat))]
+[JsonSerializable(typeof(LiveChatSuperSticker))]
+[JsonSerializable(typeof(LiveChatMembership))]
+[JsonSerializable(typeof(LiveChatGiftMembership))]
+[JsonSerializable(typeof(LiveChatPinnedMessage))]
+[JsonSerializable(typeof(LiveChatBannerRemoved))]
+[JsonSerializable(typeof(LiveChatMessageDeleted))]
+[JsonSerializable(typeof(LiveChatAuthorMessagesDeleted))]
+[JsonSerializable(typeof(LiveChatModeChanged))]
+[JsonSerializable(typeof(LiveChatPollUpdate))]
+[JsonSerializable(typeof(LiveChatPollClosed))]
+[JsonSerializable(typeof(LiveChatSystemNotice))]
+[JsonSerializable(typeof(LiveChatAuthor))]
+[JsonSerializable(typeof(LiveChatBadge))]
+[JsonSerializable(typeof(LiveChatEmoji))]
+[JsonSerializable(typeof(LiveChatMessageRun))]
+[JsonSerializable(typeof(LiveChatColors))]
+[JsonSerializable(typeof(LiveChatPollChoice))]
+[JsonSerializable(typeof(LiveChatArchiveResult))]
+[JsonSerializable(typeof(LiveChatSendResult))]
+[JsonSerializable(typeof(IReadOnlyList<VideoSummary>))]
 public sealed partial class CliJsonContext : JsonSerializerContext;

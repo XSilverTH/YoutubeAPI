@@ -28,7 +28,7 @@ var video = await yt.Videos.GetAsync("https://www.youtube.com/watch?v=dQw4w9WgXc
 Console.WriteLine(video.Title);
 ```
 
-`YouTubeClient` exposes `Videos`, `Search`, `Channels`, `Playlists`, `Posts`, `Hype`, `Account`, and `Downloads`. Video operations also expose comments as `Videos.Comments`.
+`YouTubeClient` exposes `Videos`, `Live`, `Search`, `Channels`, `Playlists`, `Posts`, `Hype`, `Account`, and `Downloads`. Video operations also expose comments as `Videos.Comments`.
 
 ## YouTube Hype
 
@@ -112,7 +112,7 @@ Pass the shelf number shown by `hype leaderboard` to `hype chart`. `VIDEO` is a 
 
 ### Download media
 
-`ytapi download` downloads one or more videos. It accepts video IDs and supported YouTube URLs, as well as playlist targets. Downloads are ordinary file transfers of supported stream URLs—not live HLS/DASH recording or a full yt-dlp replacement.
+`ytapi download` downloads one or more videos, playlists, or live broadcasts. It accepts video IDs and supported YouTube URLs, as well as playlist targets. For active or upcoming live streams, pass `--live-from-start`, `--wait-for-live`, `--live-duration`, and `--write-live-chat` as needed.
 
 ```sh
 ytapi download dQw4w9WgXcQ
@@ -216,6 +216,93 @@ if (first.Next is { } next)
 The same pattern applies to other paged operations: a page has `Items` and a route-specific nullable `Next` token. Each continuation type supports `Export()` and static `Import(string)` for persistence. Keep continuations with the corresponding route; the types prevent accidentally passing one route's token to another.
 
 Pass `CancellationToken` to operations and async streams. Streams such as `GetResultsAsync`, channel video enumeration, playlist item enumeration, and account feeds fetch pages as you consume them; they do not eagerly load the complete result set.
+
+## Live streams, live chat, and live recording
+
+`YouTubeClient.Live` and fluent helpers on `Video` and `Channel` provide consumer-side live broadcast support without requiring you to manage InnerTube continuations, polling timers, or raw HLS/DASH manifests:
+
+```csharp
+using YoutubeAPI;
+using YoutubeAPI.Downloads;
+using YoutubeAPI.Models.Enums;
+using YoutubeAPI.Models.Live;
+
+using var yt = new YouTubeClient();
+
+// Discover live streams via search or a channel's Live tab / active broadcast
+var liveResults = await yt.Search.GetPageAsync("lofi", SearchKind.Live);
+var active = await yt.Channels.GetActiveLiveStreamAsync("@LofiGirl");
+var allActive = await yt.Channels.GetActiveLiveStreamsAsync("@LofiGirl");
+
+if (active is not null)
+{
+    Console.WriteLine($"{active.Title} — {active.LiveDetails?.ConcurrentViewers} watching");
+
+    // Parsed HLS/DASH live stream variants (quality, codecs, bitrate, DVR window)
+    var manifest = await active.GetLiveStreamManifestAsync();
+    var best1080 = manifest.GetBestVideoVariant(maxHeight: 1080);
+
+    // Stream live chat in real time (supports TopChat and LiveChat modes)
+    await foreach (var evt in active.StreamLiveChatAsync(LiveChatMode.LiveChat, cancellationToken))
+    {
+        switch (evt)
+        {
+            case LiveChatTextMessage msg:
+                Console.WriteLine($"{msg.Author.Name}: {msg.Message}");
+                break;
+            case LiveChatSuperChat sc:
+                Console.WriteLine($"[{sc.AmountText}] {sc.Author.Name}: {sc.Message}");
+                break;
+            case LiveChatMembership member:
+                Console.WriteLine($"[MEMBER] {member.Author.Name}: {member.HeaderText}");
+                break;
+        }
+    }
+
+    // Watch real-time viewer count, likes, and title updates
+    await foreach (var update in active.WatchLiveUpdatesAsync(cancellationToken))
+        Console.WriteLine($"{update.ConcurrentViewers} watching, {update.LikeCount} likes");
+}
+```
+
+For upcoming broadcasts or premieres, `yt.Live.WaitUntilLiveAsync(videoId)` polls until the stream starts. For completed live streams (`Video.LiveState == LiveBroadcastState.Ended`), `yt.Live.GetChatReplayAsync(videoId, startOffset: TimeSpan.FromMinutes(10))` streams live chat replay from any playback offset. Authenticated clients can also send live chat messages with `yt.Live.SendChatMessageAsync(videoId, "Hello!")` or via a persistent `await yt.Live.ConnectChatAsync(videoId)` session.
+
+To record a live broadcast or archive chat with `YoutubeAPI.Downloads`:
+
+```csharp
+var job = yt.Downloads.CreateJob(videoId, new DownloadOptions
+{
+    MaxHeight = 1080,
+    Live = new LiveDownloadOptions
+    {
+        FromStart = true,
+        WaitForLive = true,
+        MaxDuration = TimeSpan.FromMinutes(30),
+        WriteLiveChat = true,
+        LiveChatMode = LiveChatMode.LiveChat
+    }
+});
+await job.StartAsync(cancellationToken);
+// Call await job.StopRecordingAsync() at any time to stop cleanly and finalize the recording.
+var recorded = await job.WaitAsync(cancellationToken);
+
+// Or archive live chat / live chat replay directly to NDJSON without recording video:
+await yt.Downloads.ArchiveLiveChatAsync(videoId, "chat.ndjson", cancellationToken: cancellationToken);
+```
+
+In the CLI:
+
+```sh
+ytapi search "lofi" --kind live --text
+ytapi channel live @LofiGirl --active --text
+ytapi live status jfKfPfyJRdk --text
+ytapi live streams jfKfPfyJRdk --text
+ytapi live chat jfKfPfyJRdk --mode all --limit 25 --text
+ytapi live chat <ended-video> --replay --from 15:00 --save chat.ndjson
+ytapi live updates jfKfPfyJRdk --limit 5 --text
+ytapi live wait <upcoming-video> --timeout 30m
+ytapi download jfKfPfyJRdk --live-from-start --live-duration 2m --write-live-chat
+```
 
 ## Channels and playlists
 
@@ -368,7 +455,7 @@ Segments are start-inclusive and end-exclusive: a shared boundary belongs to the
 
 Some videos require a JavaScript runtime for playback and downloads. Install Node.js and make sure `node` is on `PATH` before starting the application. On Linux, YoutubeAPI can also use the `jsc` shell supplied by WebKitGTK.
 
-`Videos.GetStreamManifestAsync(videoId)` returns stream metadata, including available audio, video, and muxed stream information and caption tracks. Transcript enumeration is available through the video transcript methods. `YoutubeAPI.Downloads` can select and download supported streams, with optional ffmpeg processing; the API does not record live HLS/DASH streams.
+`Videos.GetStreamManifestAsync(videoId)` returns stream metadata, including available audio, video, and muxed stream information and caption tracks. For live broadcasts, `Live.GetStreamManifestAsync(videoId)` parses HLS and MPEG-DASH manifests into selectable `LiveVideoVariant` and `LiveAudioVariant` entries. Transcript enumeration is available through the video transcript methods. `YoutubeAPI.Downloads` supports both on-demand media downloads and live HLS stream recording (with optional ffmpeg remuxing and live chat archiving).
 
 ## Storyboards and seek previews
 
@@ -457,7 +544,7 @@ Declare `CancellationToken cancellationToken`, `TimeSpan position`, and the play
 
 ## Transport and model lifetime
 
-The default `YouTubeClient` creates and owns its HTTP transport. If you pass an `HttpClient`, you own that transport's lifetime and should dispose it yourself; the client uses it but does not take ownership. The library exposes `IYouTubeClient`, `IVideosClient`, `ISearchClient`, `IChannelsClient`, `IPlaylistsClient`, `IAccountClient`, `ICommentsClient`, and `IDownloadsClient` for consumers that want to depend on abstractions. For example:
+The default `YouTubeClient` creates and owns its HTTP transport. If you pass an `HttpClient`, you own that transport's lifetime and should dispose it yourself; the client uses it but does not take ownership. The library exposes `IYouTubeClient`, `IVideosClient`, `ILiveClient`, `ISearchClient`, `IChannelsClient`, `IPlaylistsClient`, `IPostsClient`, `IAccountClient`, `ICommentsClient`, and `IDownloadsClient` for consumers that want to depend on abstractions. For example:
 
 ```csharp
 using var http = new HttpClient();

@@ -3,6 +3,10 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using YoutubeAPI.Clients;
+using YoutubeAPI.Exceptions;
+using YoutubeAPI.Models.Enums;
+using YoutubeAPI.Models.Live;
 using YoutubeAPI.Models.Streams;
 using YoutubeAPI.Models.ValueTypes;
 using YoutubeAPI.Models.Videos;
@@ -16,18 +20,21 @@ internal sealed partial class DownloadPipeline
     private readonly Func<VideoId, CancellationToken, Task<StreamManifest>> _getManifest;
     private readonly Func<VideoId, CancellationToken, Task<StreamManifest>>? _getStockManifest;
     private readonly Func<VideoId, CancellationToken, Task<StoryboardManifest>>? _getStoryboardManifest;
+    private readonly ILiveClient? _liveClient;
     private readonly TimeProvider _clock;
 
     internal DownloadPipeline(HttpClient httpClient, Func<VideoId, CancellationToken, Task<Video>> videoResolver,
         Func<VideoId, CancellationToken, Task<StreamManifest>> manifestResolver, TimeProvider timeProvider,
         Func<VideoId, CancellationToken, Task<StreamManifest>>? stockManifestResolver = null,
-        Func<VideoId, CancellationToken, Task<StoryboardManifest>>? storyboardManifestResolver = null)
+        Func<VideoId, CancellationToken, Task<StoryboardManifest>>? storyboardManifestResolver = null,
+        ILiveClient? liveClient = null)
     {
         _http = httpClient;
         _getVideo = videoResolver;
         _getManifest = manifestResolver;
         _getStockManifest = stockManifestResolver;
         _getStoryboardManifest = storyboardManifestResolver;
+        _liveClient = liveClient;
         _clock = timeProvider;
     }
 
@@ -40,15 +47,56 @@ internal sealed partial class DownloadPipeline
             job.Report(new DownloadProgress(id, state, bytes, total, speed, eta, itag));
         }
         Report(DownloadState.Resolving);
-        var videoTask = _getVideo(id, token);
-        var manifestTask = _getManifest(id, token);
-        await Task.WhenAll(videoTask, manifestTask).ConfigureAwait(false);
-        var video = await videoTask.ConfigureAwait(false);
-        var manifest = await manifestTask.ConfigureAwait(false);
+        Video video;
+        StreamManifest manifest;
+        if (options.Live?.WaitForLive == true && _liveClient is not null)
+        {
+            video = await _getVideo(id, token).ConfigureAwait(false);
+            if (video.LiveState == LiveBroadcastState.Upcoming)
+            {
+                Report(DownloadState.WaitingForLive);
+                await _liveClient.WaitUntilLiveAsync(id, new WaitUntilLiveOptions
+                {
+                    Timeout = options.Live.WaitTimeout
+                }, token).ConfigureAwait(false);
+                Report(DownloadState.Resolving);
+                video = await _getVideo(id, token).ConfigureAwait(false);
+            }
+            manifest = await _getManifest(id, token).ConfigureAwait(false);
+        }
+        else
+        {
+            var videoTask = _getVideo(id, token);
+            var manifestTask = _getManifest(id, token);
+            video = await videoTask.ConfigureAwait(false);
+            if (video.LiveState == LiveBroadcastState.Upcoming)
+            {
+                _ = manifestTask.ContinueWith(static t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+                var scheduleNote = video.LiveDetails?.ScheduledStartTime is { } sched
+                    ? $" Scheduled for {sched:O}."
+                    : string.Empty;
+                throw new ResourceUnavailableException(
+                    $"Live broadcast '{id}' has not started yet.{scheduleNote} Enable DownloadOptions.Live.WaitForLive to wait until it begins.");
+            }
+            manifest = await manifestTask.ConfigureAwait(false);
+        }
+        var ffmpeg = Ffmpeg.Find(options.FfmpegPath);
         if (manifest.IsLive || (manifest.MuxedStreams.Count + manifest.VideoOnlyStreams.Count + manifest.AudioOnlyStreams.Count == 0 &&
             (manifest.HlsManifestUrl is not null || manifest.DashManifestUrl is not null)))
-            throw new NotSupportedException("Live and manifest-only streams are not supported by file downloads.");
-        var ffmpeg = Ffmpeg.Find(options.FfmpegPath);
+        {
+            if (_liveClient is null)
+                throw new NotSupportedException("Live recording requires a live client.");
+            var livePipeline = new LiveDownloadPipeline(_http, _liveClient, _clock);
+            return await livePipeline.RecordAsync(
+                job,
+                video,
+                options,
+                ffmpeg,
+                DownloadThumbnailAsync,
+                ReserveOutput,
+                (v, stream, ct) => JsonSerializer.SerializeAsync(stream, v, VideoMetadataJsonContext.Default.Video, ct),
+                token).ConfigureAwait(false);
+        }
         var selection = MediaSelection.Select(manifest, options, ffmpeg is not null);
         var output = DownloadFiles.GetOutputPath(Directory.GetCurrentDirectory(), options.OutputTemplate, video.Title, id, selection.Extension);
         Directory.CreateDirectory(Path.GetDirectoryName(output)!);
@@ -202,6 +250,23 @@ internal sealed partial class DownloadPipeline
                     await using var metadataStream = new FileStream(videoMetadata, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.Asynchronous);
                     await JsonSerializer.SerializeAsync(metadataStream, video, VideoMetadataJsonContext.Default.Video, token).ConfigureAwait(false);
                     artifacts.Add(videoMetadata);
+                }
+                if (options.Live?.WriteLiveChat == true && _liveClient is not null)
+                {
+                    var replayChatPath = Path.Combine(work, "live_chat.ndjson");
+                    try
+                    {
+                        var replayEvents = _liveClient.GetChatReplayAsync(id,
+                            new LiveChatOptions { Mode = options.Live.LiveChatMode }, token);
+                        var count = await LiveChatArchive.WriteNdjsonAsync(replayEvents, replayChatPath, token)
+                            .ConfigureAwait(false);
+                        if (count > 0)
+                            artifacts.Add(replayChatPath);
+                    }
+                    catch (ResourceUnavailableException)
+                    {
+                        // Replay chat unavailable for this video; skip sidecar gracefully.
+                    }
                 }
                 if (options.ConflictPolicy == DownloadConflictPolicy.Rename && File.Exists(output))
                     throw new IOException("The reserved output path was created by another process.");

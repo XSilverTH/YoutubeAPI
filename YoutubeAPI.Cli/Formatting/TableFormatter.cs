@@ -4,8 +4,10 @@ using YoutubeAPI.Cli.Models;
 using YoutubeAPI.Models.Account;
 using YoutubeAPI.Models.Channels;
 using YoutubeAPI.Models.Comments;
+using YoutubeAPI.Models.Enums;
 using YoutubeAPI.Models.Feeds;
 using YoutubeAPI.Models.Hype;
+using YoutubeAPI.Models.Live;
 using YoutubeAPI.Models.Playlists;
 using YoutubeAPI.Models.Posts;
 using YoutubeAPI.Models.Search;
@@ -128,12 +130,17 @@ public static class TableFormatter
             {
                 case VideoSearchResult videoResult:
                     var v = videoResult.Video;
+                    var details = v.LiveState == LiveBroadcastState.Live
+                        ? $"LIVE{(v.ConcurrentViewers is { } watching ? $", {watching.ToString(CultureInfo.InvariantCulture)} watching" : "")}"
+                        : v.LiveState == LiveBroadcastState.Upcoming
+                            ? $"UPCOMING{(v.ScheduledStartTime is { } sched ? $" ({sched:u})" : "")}"
+                            : $"Duration: {FormatDuration(v.Duration)}, Views: {v.Statistics.ViewCount?.ToString(CultureInfo.InvariantCulture) ?? "-"}";
                     rows.Add([
-                        "video",
+                        v.LiveState == LiveBroadcastState.Live ? "live" : "video",
                         v.Id.Value,
                         v.Title,
                         v.Channel.Title,
-                        $"Duration: {FormatDuration(v.Duration)}, Views: {v.Statistics.ViewCount?.ToString(CultureInfo.InvariantCulture) ?? "-"}"
+                        details
                     ]);
                     break;
                 case ChannelSearchResult channelResult:
@@ -167,8 +174,16 @@ public static class TableFormatter
         var headers = new[] { "ID", "Title", "Channel", "Duration", "Views", "Published" };
         var rows = items.Select(v => (IReadOnlyList<string>)
         [
-            v.Id.Value, v.Title, v.Channel.Title, FormatDuration(v.Duration),
-            v.Statistics.ViewCount?.ToString(CultureInfo.InvariantCulture) ?? "-", v.PublishedText ?? "-"
+            v.Id.Value,
+            v.Title,
+            v.Channel.Title,
+            v.LiveState == LiveBroadcastState.Live ? "LIVE"
+                : v.LiveState == LiveBroadcastState.Upcoming ? "UPCOMING"
+                : FormatDuration(v.Duration),
+            v.LiveState == LiveBroadcastState.Live && v.ConcurrentViewers is { } watching
+                ? $"{watching.ToString(CultureInfo.InvariantCulture)} watching"
+                : v.Statistics.ViewCount?.ToString(CultureInfo.InvariantCulture) ?? "-",
+            v.PublishedText ?? (v.ScheduledStartTime is { } sched ? sched.ToString("u", CultureInfo.InvariantCulture) : "-")
         ]).ToList();
 
         RenderTable(headers, rows, writer);
@@ -339,6 +354,136 @@ public static class TableFormatter
         if (result.RemainingAllowanceText is not null) writer.WriteLine($"Remaining allowance: {Safe(result.RemainingAllowanceText)}");
     }
 
+    public static void RenderLiveStatus(LiveStatusSnapshot status, TextWriter writer)
+    {
+        writer.WriteLine($"Video ID:     {Safe(status.VideoId.Value)}");
+        writer.WriteLine($"State:        {status.State}{(status.IsPremiere ? " (Premiere)" : "")}");
+        writer.WriteLine($"Playable:     {(status.IsPlayable ? "Yes" : "No")}");
+        if (status.ConcurrentViewers is { } viewers)
+            writer.WriteLine($"Watching:     {viewers.ToString(CultureInfo.InvariantCulture)}");
+        if (status.ScheduledStartTime is { } scheduled)
+            writer.WriteLine($"Scheduled:    {scheduled:O}");
+        if (status.StartedAt is { } started)
+            writer.WriteLine($"Started At:   {started:O}");
+        if (status.EndedAt is { } ended)
+            writer.WriteLine($"Ended At:     {ended:O}");
+        if (status.SuggestedPollInterval is { } poll)
+            writer.WriteLine($"Heartbeat:    {poll.TotalSeconds:0.#}s");
+        if (!string.IsNullOrWhiteSpace(status.OfflineMessage))
+            writer.WriteLine($"Message:      {Safe(status.OfflineMessage)}");
+    }
+
+    public static void RenderLiveStreamManifest(LiveStreamManifest manifest, TextWriter writer)
+    {
+        writer.WriteLine($"Live Streams ({Safe(manifest.VideoId.Value)})");
+        writer.WriteLine($"DVR:          {(manifest.IsDvrEnabled ? "Enabled" : "Disabled")}{(manifest.DvrWindowDuration is { } dvr ? $" ({FormatDuration(dvr)})" : "")}");
+        if (manifest.TargetSegmentDuration is { } segDur)
+            writer.WriteLine($"Segment Dur:  {segDur.TotalSeconds:0.#}s");
+        writer.WriteLine($"Low Latency:  {(manifest.IsLowLatency ? "Yes" : "No")}");
+
+        var headers = new[] { "Kind", "Protocol", "Quality", "Muxed", "Codec", "Bitrate", "Itag" };
+        var rows = new List<IReadOnlyList<string>>();
+        foreach (var v in manifest.VideoVariants)
+        {
+            rows.Add([
+                "video",
+                v.Protocol.ToString().ToLowerInvariant(),
+                v.QualityLabel ?? (v.Height is { } h ? $"{h}p" : "-"),
+                v.IsMuxed ? "yes" : "no",
+                v.Codecs ?? v.VideoCodec ?? "-",
+                v.Bitrate is { } br ? $"{br / 1000} kbps" : "-",
+                v.Itag?.ToString(CultureInfo.InvariantCulture) ?? "-"
+            ]);
+        }
+        foreach (var a in manifest.AudioVariants)
+        {
+            rows.Add([
+                "audio",
+                a.Protocol.ToString().ToLowerInvariant(),
+                a.Language ?? a.Name ?? "-",
+                "-",
+                a.AudioCodec ?? "-",
+                a.Bitrate is { } br ? $"{br / 1000} kbps" : "-",
+                a.Itag?.ToString(CultureInfo.InvariantCulture) ?? "-"
+            ]);
+        }
+        RenderTable(headers, rows, writer);
+        if (manifest.ExpiresAt is { } exp) writer.WriteLine($"URLs expire:  {exp:O}");
+        if (manifest.HlsManifestUrl is { } hls) writer.WriteLine($"HLS:          {Safe(hls.AbsoluteUri)}");
+        if (manifest.DashManifestUrl is { } dash) writer.WriteLine($"DASH:         {Safe(dash.AbsoluteUri)}");
+    }
+
+    public static void RenderLiveMetadataUpdate(LiveMetadataUpdate update, TextWriter writer)
+    {
+        var parts = new List<string> { $"[{update.ObservedAt:HH:mm:ss}]" };
+        if (update.IsLive.HasValue) parts.Add(update.IsLive.Value ? "LIVE" : "ENDED");
+        if (update.ConcurrentViewers is { } viewers) parts.Add($"{viewers.ToString(CultureInfo.InvariantCulture)} watching");
+        if (update.LikeCount is { } likes) parts.Add($"{likes.ToString(CultureInfo.InvariantCulture)} likes");
+        if (!string.IsNullOrWhiteSpace(update.Title)) parts.Add(Safe(update.Title));
+        writer.WriteLine(string.Join("  ·  ", parts));
+    }
+
+    public static void RenderLiveChatEvent(LiveChatEvent evt, TextWriter writer)
+    {
+        var prefix = evt.VideoOffset is { } offset
+            ? $"[{FormatDuration(offset)}] "
+            : evt.Timestamp is { } ts ? $"[{ts:HH:mm:ss}] " : string.Empty;
+
+        switch (evt)
+        {
+            case LiveChatTextMessage msg:
+                writer.WriteLine($"{prefix}{FormatChatAuthor(msg.Author)}: {SanitizeText(msg.Message)}");
+                break;
+            case LiveChatSuperChat sc:
+                writer.WriteLine($"{prefix}[SUPER CHAT {Safe(sc.AmountText)}] {FormatChatAuthor(sc.Author)}: {SanitizeText(sc.Message)}");
+                break;
+            case LiveChatSuperSticker st:
+                writer.WriteLine($"{prefix}[SUPER STICKER {Safe(st.AmountText)}] {FormatChatAuthor(st.Author)} ({Safe(st.StickerAccessibilityLabel ?? "sticker")})");
+                break;
+            case LiveChatMembership m:
+                writer.WriteLine($"{prefix}[MEMBER] {FormatChatAuthor(m.Author)}: {Safe(m.HeaderText)}{(string.IsNullOrWhiteSpace(m.Message) ? "" : " — " + SanitizeText(m.Message))}");
+                break;
+            case LiveChatGiftMembership g:
+                writer.WriteLine($"{prefix}[GIFT] {FormatChatAuthor(g.Author)}: {SanitizeText(g.HeaderText)}");
+                break;
+            case LiveChatPinnedMessage pin:
+                writer.WriteLine($"{prefix}[PINNED] {Safe(pin.HeaderText)}");
+                if (pin.Content is not null) RenderLiveChatEvent(pin.Content, writer);
+                break;
+            case LiveChatBannerRemoved removed:
+                writer.WriteLine($"{prefix}[UNPINNED] {Safe(removed.TargetBannerId)}");
+                break;
+            case LiveChatMessageDeleted del:
+                writer.WriteLine($"{prefix}[DELETED] {Safe(del.TargetMessageId)}");
+                break;
+            case LiveChatAuthorMessagesDeleted authorDel:
+                writer.WriteLine($"{prefix}[AUTHOR MESSAGES REMOVED] {Safe(authorDel.TargetChannelId?.Value ?? authorDel.RawChannelId)}");
+                break;
+            case LiveChatModeChanged mode:
+                writer.WriteLine($"{prefix}[MODE] {SanitizeText(mode.Text)}");
+                break;
+            case LiveChatPollUpdate poll:
+                writer.WriteLine($"{prefix}[POLL] {SanitizeText(poll.Question)} ({string.Join(" | ", poll.Choices.Select(c => $"{Safe(c.Text)} {c.VotePercentage ?? ""}".Trim()))})");
+                break;
+            case LiveChatPollClosed closed:
+                writer.WriteLine($"{prefix}[POLL CLOSED] {Safe(closed.TargetPanelId)}");
+                break;
+            case LiveChatSystemNotice notice:
+                writer.WriteLine($"{prefix}[NOTICE] {SanitizeText(notice.Text)}");
+                break;
+        }
+    }
+
+    private static string FormatChatAuthor(LiveChatAuthor author)
+    {
+        var tags = new List<string>(3);
+        if (author.IsOwner) tags.Add("OWNER");
+        if (author.IsModerator) tags.Add("MOD");
+        if (author.IsMember) tags.Add("MEMBER");
+        var name = Safe(author.Name);
+        return tags.Count > 0 ? $"{name} [{string.Join(",", tags)}]" : name;
+    }
+
     public static void RenderVideoSummary(Video video, TextWriter writer)
     {
         writer.WriteLine($"ID:           {Safe(video.Id.Value)}");
@@ -347,6 +492,18 @@ public static class TableFormatter
         writer.WriteLine($"Duration:     {FormatDuration(video.Duration)}");
         writer.WriteLine($"Upload Date:  {video.UploadDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "-"}");
         writer.WriteLine($"Live State:   {Safe(video.LiveState.ToString())}");
+        if (video.LiveDetails is { } live)
+        {
+            if (live.IsPremiere) writer.WriteLine("Premiere:     Yes");
+            if (live.ConcurrentViewers is { } viewers) writer.WriteLine($"Watching:     {viewers.ToString(CultureInfo.InvariantCulture)}");
+            if (live.ScheduledStartTime is { } scheduled) writer.WriteLine($"Scheduled:    {scheduled:O}");
+            if (live.StartedAt is { } started) writer.WriteLine($"Started At:   {started:O}");
+            if (live.EndedAt is { } ended) writer.WriteLine($"Ended At:     {ended:O}");
+            if (live.IsDvrEnabled) writer.WriteLine($"DVR:          Enabled{(live.MaxDvrDuration is { } dvr ? $" ({FormatDuration(dvr)})" : "")}");
+            if (live.LatencyMode != LiveLatencyMode.Unknown) writer.WriteLine($"Latency:      {live.LatencyMode}");
+            if (live.HasLiveChat || live.HasLiveChatReplay)
+                writer.WriteLine($"Live Chat:    {(live.HasLiveChat ? "Live" : "Replay")}");
+        }
         if (video.HypeBadge is { } hypeBadge) writer.WriteLine($"Hype:         {Safe(hypeBadge.Label)}");
         writer.WriteLine($"Views:        {video.Statistics.ViewCount?.ToString(CultureInfo.InvariantCulture) ?? "-"}");
         writer.WriteLine($"Likes:        {video.Statistics.LikeCount?.ToString(CultureInfo.InvariantCulture) ?? "-"}");

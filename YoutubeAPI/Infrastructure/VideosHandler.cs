@@ -8,6 +8,7 @@ using YoutubeAPI.Exceptions;
 using YoutubeAPI.Models.Channels;
 using YoutubeAPI.Models.Common;
 using YoutubeAPI.Models.Enums;
+using YoutubeAPI.Models.Live;
 using YoutubeAPI.Models.Streams;
 using YoutubeAPI.Models.ValueTypes;
 using YoutubeAPI.Models.Videos;
@@ -142,9 +143,8 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
 
             var description = playerData?.Description ?? nextData?.Description ?? string.Empty;
             var uploadDate = playerData?.UploadDate ?? nextData?.UploadDate;
-            var liveState = playerData is { LiveState: not LiveBroadcastState.None }
-                ? playerData.LiveState
-                : nextData?.LiveState ?? LiveBroadcastState.None;
+            var liveDetails = BuildLiveBroadcastDetails(playerData, nextData, session.Options.TimeProvider.GetUtcNow());
+            var liveState = liveDetails?.State ?? LiveBroadcastState.None;
 
             var structuredMetadata = new VideoStructuredMetadata(
                 playerData?.Category ?? nextData?.Category,
@@ -175,6 +175,7 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
                 StructuredMetadata = structuredMetadata,
                 Chapters = nextData?.Chapters ?? [],
                 Interactivity = VideoInteractivityParser.Merge(playerData?.Interactivity, nextData?.Interactivity),
+                LiveDetails = liveDetails,
                 ReplayHeatmap = nextData?.ReplayHeatmap,
                 HypeBadge = nextData?.HypeBadge,
                 HasReplayHeatmapResult = new(nextData is not null),
@@ -402,7 +403,7 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
     private async Task<PlayerVideoData?> FetchPlayerDataAsync(VideoId videoId, CancellationToken cancellationToken)
     {
         using var playerDoc = await FetchPlayerDocAsync(videoId, cancellationToken).ConfigureAwait(false);
-        return playerDoc == null ? null : ParsePlayerResponse(playerDoc.RootElement);
+        return playerDoc == null ? null : ParsePlayerResponse(playerDoc.RootElement, session.Options.TimeProvider.GetUtcNow());
     }
 
     private async Task<NextVideoData?> FetchNextAsync(
@@ -475,9 +476,48 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
                     data.HypeBadge = ParseHypeBadge(primary);
                     var viewText = primary.GetText("viewCount");
                     data.ViewCount = InnerTubeElement.ParseCount(viewText);
+                    if (primary.TryGetProperty("viewCount", out var vcProp) &&
+                        vcProp.TryGetProperty("videoViewCountRenderer", out var vvcr))
+                    {
+                        var isLiveView = vvcr.TryGetProperty("isLive", out var ilEl) && ilEl.ValueKind == JsonValueKind.True;
+                        if (isLiveView)
+                        {
+                            data.LiveState = LiveBroadcastState.Live;
+                            if (vvcr.TryGetProperty("originalViewCount", out var ovcEl) &&
+                                long.TryParse(ovcEl.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var ovc))
+                            {
+                                data.ConcurrentViewers = ovc;
+                            }
+                            else
+                            {
+                                data.ConcurrentViewers = InnerTubeElement.ParseCount(vvcr.GetText("viewCount"));
+                            }
+                        }
+                        else if (viewText.Contains("waiting", StringComparison.OrdinalIgnoreCase))
+                        {
+                            data.LiveState = LiveBroadcastState.Upcoming;
+                            data.ConcurrentViewers = InnerTubeElement.ParseCount(viewText);
+                        }
+                    }
+
                     var relDate = primary.GetText("dateText");
                     data.PublishedText = relDate;
                     data.PublishedAt = InnerTubeElement.ParseRelativeDate(relDate);
+                    if (!string.IsNullOrWhiteSpace(relDate))
+                    {
+                        if (relDate.Contains("Premiere", StringComparison.OrdinalIgnoreCase))
+                            data.IsPremiere = true;
+                        if (data.LiveState == LiveBroadcastState.None)
+                        {
+                            if (relDate.StartsWith("Started streaming", StringComparison.OrdinalIgnoreCase))
+                                data.LiveState = LiveBroadcastState.Live;
+                            else if (relDate.StartsWith("Scheduled for", StringComparison.OrdinalIgnoreCase) ||
+                                     relDate.StartsWith("Premieres", StringComparison.OrdinalIgnoreCase))
+                                data.LiveState = LiveBroadcastState.Upcoming;
+                            else if (relDate.StartsWith("Streamed", StringComparison.OrdinalIgnoreCase))
+                                data.LiveState = LiveBroadcastState.Ended;
+                        }
+                    }
                     ParseSuperTitleHashtags(primary, data.Hashtags);
                 }
                 else if (item.TryGetProperty("videoSecondaryInfoRenderer", out var secondary))
@@ -519,9 +559,34 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
                 }
         }
 
+        ParseLiveChatMetadataFromNext(root, data);
         ParseStructuredDescriptionPanels(root, data);
         ParseChapters(root, data);
         return data;
+    }
+
+    private static void ParseLiveChatMetadataFromNext(JsonElement root, NextVideoData data)
+    {
+        if (!root.TryGetProperty("contents", out var contents) ||
+            !contents.TryGetProperty("twoColumnWatchNextResults", out var watchNext) ||
+            !watchNext.TryGetProperty("conversationBar", out var conversationBar) ||
+            !conversationBar.TryGetProperty("liveChatRenderer", out var lcr) ||
+            lcr.ValueKind != JsonValueKind.Object)
+        {
+            return;
+        }
+
+        var isReplay = lcr.TryGetProperty("isReplay", out var replayEl) && replayEl.ValueKind == JsonValueKind.True;
+        var hasContinuation = lcr.TryGetProperty("continuations", out var conts) &&
+                              conts.ValueKind == JsonValueKind.Array &&
+                              conts.GetArrayLength() > 0;
+        if (!hasContinuation)
+            return;
+
+        if (isReplay)
+            data.HasLiveChatReplay = true;
+        else
+            data.HasLiveChat = true;
     }
 
     private static bool IsShortEndpoint(JsonElement endpoint)
@@ -817,7 +882,11 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
         public long? CommentCount { get; set; }
         public IReadOnlyList<string>? Keywords { get; set; }
         public VideoPlaybackProgress? PlaybackProgress { get; set; }
-        public LiveBroadcastState LiveState { get; } = LiveBroadcastState.None;
+        public LiveBroadcastState LiveState { get; set; } = LiveBroadcastState.None;
+        public bool IsPremiere { get; set; }
+        public long? ConcurrentViewers { get; set; }
+        public bool HasLiveChat { get; set; }
+        public bool HasLiveChatReplay { get; set; }
         public bool IsShort { get; set; }
         public string? Category { get; set; }
         public List<string> Hashtags { get; } = [];
@@ -1486,9 +1555,104 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
         return null;
     }
 
-    private static PlayerVideoData ParsePlayerResponse(JsonElement root)
+    internal static LiveStatusSnapshot ParseLiveStatusSnapshot(
+        VideoId videoId,
+        JsonElement playerRoot,
+        JsonElement? nextRoot,
+        DateTimeOffset utcNow)
+    {
+        var playerData = ParsePlayerResponse(playerRoot, utcNow);
+        var nextData = nextRoot.HasValue ? ParseNextResponse(nextRoot.Value) : null;
+        var details = BuildLiveBroadcastDetails(playerData, nextData, utcNow);
+        var state = details?.State ?? LiveBroadcastState.None;
+        var isPlayable = string.IsNullOrEmpty(playerData.PlayabilityStatus) ||
+                         string.Equals(playerData.PlayabilityStatus, "OK", StringComparison.OrdinalIgnoreCase);
+
+        return new LiveStatusSnapshot(
+            videoId,
+            state,
+            details?.IsPremiere ?? false,
+            details?.ScheduledStartTime,
+            details?.StartedAt,
+            details?.EndedAt,
+            details?.ConcurrentViewers,
+            details?.HeartbeatInterval,
+            details?.OfflineMessage,
+            isPlayable);
+    }
+
+    private static LiveBroadcastDetails? BuildLiveBroadcastDetails(
+        PlayerVideoData? playerData,
+        NextVideoData? nextData,
+        DateTimeOffset utcNow)
+    {
+        var state = ResolveLiveState(playerData, nextData, utcNow);
+        var hasChat = nextData?.HasLiveChat == true;
+        var hasChatReplay = nextData?.HasLiveChatReplay == true;
+        var isPremiere = playerData?.IsPremiere == true || nextData?.IsPremiere == true;
+
+        if (state == LiveBroadcastState.None && !isPremiere && !hasChat && !hasChatReplay &&
+            playerData?.ScheduledStartTime is null && playerData?.StartedAt is null && playerData?.EndedAt is null)
+        {
+            return null;
+        }
+
+        var concurrentViewers = nextData?.ConcurrentViewers
+                                ?? (state == LiveBroadcastState.Live ? playerData?.ViewCount : null);
+        var scheduledStart = state == LiveBroadcastState.Upcoming
+            ? playerData?.ScheduledStartTime ?? playerData?.StartedAt
+            : playerData?.ScheduledStartTime;
+        var startedAt = state is LiveBroadcastState.Live or LiveBroadcastState.Ended
+            ? playerData?.StartedAt
+            : null;
+
+        return new LiveBroadcastDetails(
+            state,
+            isPremiere,
+            concurrentViewers,
+            scheduledStart,
+            startedAt,
+            playerData?.EndedAt,
+            playerData?.IsDvrEnabled ?? false,
+            playerData?.MaxDvrDuration,
+            playerData?.IsLowLatency ?? false,
+            playerData?.LatencyMode ?? LiveLatencyMode.Unknown,
+            hasChat,
+            hasChatReplay,
+            playerData?.HeartbeatInterval,
+            playerData?.OfflineMessage);
+    }
+
+    private static LiveBroadcastState ResolveLiveState(
+        PlayerVideoData? playerData,
+        NextVideoData? nextData,
+        DateTimeOffset utcNow)
+    {
+        if (playerData is { LiveState: not LiveBroadcastState.None })
+            return playerData.LiveState;
+
+        if (nextData is { LiveState: not LiveBroadcastState.None })
+            return nextData.LiveState;
+
+        if (playerData?.EndedAt is not null)
+            return LiveBroadcastState.Ended;
+
+        if (playerData?.ScheduledStartTime is { } scheduled && scheduled > utcNow)
+            return LiveBroadcastState.Upcoming;
+
+        if (nextData?.HasLiveChatReplay == true)
+            return LiveBroadcastState.Ended;
+
+        return LiveBroadcastState.None;
+    }
+
+    private static PlayerVideoData ParsePlayerResponse(JsonElement root, DateTimeOffset utcNow)
     {
         var data = new PlayerVideoData { Interactivity = VideoInteractivityParser.Parse(root) };
+        bool? isLiveNow = null;
+        bool isLiveContent = false;
+        bool isUpcoming = false;
+        bool isOfflinePlayability = false;
 
         if (root.TryGetProperty("playabilityStatus", out var playability))
         {
@@ -1496,6 +1660,35 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
             data.PlayabilityReason = playability.TryGetProperty("reason", out var re)
                 ? re.GetString()
                 : playability.GetText("reason");
+            isOfflinePlayability = string.Equals(data.PlayabilityStatus, "LIVE_STREAM_OFFLINE", StringComparison.OrdinalIgnoreCase);
+
+            if (playability.TryGetProperty("liveStreamability", out var liveStreamability) &&
+                liveStreamability.TryGetProperty("liveStreamabilityRenderer", out var lsr) &&
+                lsr.ValueKind == JsonValueKind.Object)
+            {
+                if (TryGetLongFlexible(lsr, "pollDelayMs", out var pollMs) && pollMs > 0)
+                    data.HeartbeatInterval = TimeSpan.FromMilliseconds(pollMs);
+
+                if (lsr.TryGetProperty("offlineSlate", out var offlineSlate) &&
+                    offlineSlate.TryGetProperty("liveStreamOfflineSlateRenderer", out var slate) &&
+                    slate.ValueKind == JsonValueKind.Object)
+                {
+                    if (TryGetLongFlexible(slate, "scheduledStartTime", out var schedEpoch) && schedEpoch > 0)
+                        data.ScheduledStartTime = DateTimeOffset.FromUnixTimeSeconds(schedEpoch);
+
+                    var mainText = slate.GetText("mainText");
+                    var subText = slate.GetText("subtitleText");
+                    var combined = string.IsNullOrWhiteSpace(mainText)
+                        ? subText
+                        : string.IsNullOrWhiteSpace(subText) ? mainText : $"{mainText} — {subText}";
+                    if (!string.IsNullOrWhiteSpace(combined))
+                    {
+                        data.OfflineMessage = combined;
+                        if (combined.Contains("Premiere", StringComparison.OrdinalIgnoreCase))
+                            data.IsPremiere = true;
+                    }
+                }
+            }
         }
 
         if (root.TryGetProperty("videoDetails", out var details))
@@ -1542,10 +1735,30 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
                 data.Thumbnails = thumbs;
             }
 
-            if (details.TryGetProperty("isLiveContent", out var lcEl) && lcEl.GetBoolean())
-            {
-                data.LiveState = LiveBroadcastState.Live;
-            }
+            if (details.TryGetProperty("isLive", out var isLiveEl) && isLiveEl.ValueKind == JsonValueKind.True)
+                isLiveNow = true;
+            if (details.TryGetProperty("isUpcoming", out var isUpcomingEl) && isUpcomingEl.ValueKind == JsonValueKind.True)
+                isUpcoming = true;
+            if (details.TryGetProperty("isLiveContent", out var lcEl) && lcEl.ValueKind == JsonValueKind.True)
+                isLiveContent = true;
+            if (details.TryGetProperty("isLiveDvrEnabled", out var dvrEl) && dvrEl.ValueKind == JsonValueKind.True)
+                data.IsDvrEnabled = true;
+            if (details.TryGetProperty("isLowLatencyLiveStream", out var lowLatEl) && lowLatEl.ValueKind == JsonValueKind.True)
+                data.IsLowLatency = true;
+            if (details.TryGetProperty("latencyClass", out var latEl) && latEl.ValueKind == JsonValueKind.String)
+                data.LatencyMode = ParseLatencyMode(latEl.GetString(), data.IsLowLatency);
+            else if (data.IsLowLatency)
+                data.LatencyMode = LiveLatencyMode.Low;
+            if (TryGetLongFlexible(details, "maxDvrDurationSec", out var maxDvrSec) && maxDvrSec > 0)
+                data.MaxDvrDuration = TimeSpan.FromSeconds(maxDvrSec);
+        }
+
+        if (root.TryGetProperty("streamingData", out var streamingData) &&
+            streamingData.ValueKind == JsonValueKind.Object &&
+            data.MaxDvrDuration is null &&
+            TryGetLongFlexible(streamingData, "maxDvrDurationSec", out var sdMaxDvr) && sdMaxDvr > 0)
+        {
+            data.MaxDvrDuration = TimeSpan.FromSeconds(sdMaxDvr);
         }
 
         if (root.TryGetProperty("microformat", out var mf) &&
@@ -1626,19 +1839,55 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
                 data.IsUnlisted = iuEl.GetBoolean();
             }
 
-            if (pmr.TryGetProperty("isLiveBroadcast", out var ilbEl) && ilbEl.GetBoolean())
+            if (pmr.TryGetProperty("isLiveBroadcast", out var ilbEl) && ilbEl.ValueKind == JsonValueKind.True)
             {
-                data.LiveState = LiveBroadcastState.Live;
+                isLiveContent = true;
             }
-            else if (pmr.TryGetProperty("liveBroadcastDetails", out var lbd))
+
+            if (pmr.TryGetProperty("liveBroadcastDetails", out var lbd) && lbd.ValueKind == JsonValueKind.Object)
             {
-                if (lbd.TryGetProperty("isLiveNow", out var ilnEl) && ilnEl.GetBoolean())
-                    data.LiveState = LiveBroadcastState.Live;
-                else if (lbd.TryGetProperty("startTimestamp", out var stEl) &&
-                         DateTimeOffset.TryParse(stEl.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.None, out var stDto) &&
-                         stDto > DateTimeOffset.UtcNow)
-                    data.LiveState = LiveBroadcastState.Upcoming;
+                if (lbd.TryGetProperty("isLiveNow", out var ilnEl) &&
+                    ilnEl.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                {
+                    isLiveNow = ilnEl.GetBoolean();
+                }
+
+                if (lbd.TryGetProperty("startTimestamp", out var stEl) &&
+                    DateTimeOffset.TryParse(stEl.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.None, out var stDto))
+                {
+                    data.StartedAt = stDto;
+                    data.ScheduledStartTime ??= stDto;
+                }
+
+                if (lbd.TryGetProperty("endTimestamp", out var etEl) &&
+                    DateTimeOffset.TryParse(etEl.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.None, out var etDto))
+                {
+                    data.EndedAt = etDto;
+                }
             }
+        }
+
+        // Resolve canonical LiveBroadcastState with accurate priority:
+        // Live > Upcoming > Ended > None.
+        if (isLiveNow == true)
+        {
+            data.LiveState = LiveBroadcastState.Live;
+        }
+        else if (isUpcoming || isOfflinePlayability ||
+                 (isLiveNow != true && data.EndedAt is null && data.ScheduledStartTime is { } sched && sched > utcNow))
+        {
+            data.LiveState = LiveBroadcastState.Upcoming;
+        }
+        else if (data.EndedAt is not null || isLiveContent)
+        {
+            data.LiveState = LiveBroadcastState.Ended;
+        }
+
+        // A video with a known non-zero length that is marked upcoming or has premiere metadata is a Premiere.
+        if (!data.IsPremiere && data.Duration is { TotalSeconds: > 0 } &&
+            (isUpcoming || (data.LiveState == LiveBroadcastState.Live && !isLiveContent)))
+        {
+            data.IsPremiere = true;
         }
 
         if (root.TryGetProperty("playbackTracking", out var tracking) &&
@@ -1716,6 +1965,16 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
         public DateOnly? UploadDate { get; set; }
         public DateTimeOffset? PublishedAt { get; set; }
         public LiveBroadcastState LiveState { get; set; } = LiveBroadcastState.None;
+        public bool IsPremiere { get; set; }
+        public DateTimeOffset? ScheduledStartTime { get; set; }
+        public DateTimeOffset? StartedAt { get; set; }
+        public DateTimeOffset? EndedAt { get; set; }
+        public bool IsDvrEnabled { get; set; }
+        public TimeSpan? MaxDvrDuration { get; set; }
+        public bool IsLowLatency { get; set; }
+        public LiveLatencyMode LatencyMode { get; set; } = LiveLatencyMode.Unknown;
+        public TimeSpan? HeartbeatInterval { get; set; }
+        public string? OfflineMessage { get; set; }
         public string? PlayabilityStatus { get; set; }
         public string? PlayabilityReason { get; set; }
         public PlaybackTrackingInfo? PlaybackTracking { get; set; }
@@ -1723,5 +1982,30 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
         public string? Category { get; set; }
         public bool? IsFamilySafe { get; set; }
         public bool? IsUnlisted { get; set; }
+    }
+
+    private static LiveLatencyMode ParseLatencyMode(string? raw, bool isLowLatency)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+            return isLowLatency ? LiveLatencyMode.Low : LiveLatencyMode.Unknown;
+        if (raw.Contains("ULTRA_LOW", StringComparison.OrdinalIgnoreCase))
+            return LiveLatencyMode.UltraLow;
+        if (raw.Contains("LOW", StringComparison.OrdinalIgnoreCase))
+            return LiveLatencyMode.Low;
+        if (raw.Contains("NORMAL", StringComparison.OrdinalIgnoreCase))
+            return LiveLatencyMode.Normal;
+        return isLowLatency ? LiveLatencyMode.Low : LiveLatencyMode.Unknown;
+    }
+
+    private static bool TryGetLongFlexible(JsonElement element, string propertyName, out long value)
+    {
+        value = 0;
+        if (!element.TryGetProperty(propertyName, out var prop))
+            return false;
+        if (prop.ValueKind == JsonValueKind.Number)
+            return prop.TryGetInt64(out value);
+        if (prop.ValueKind == JsonValueKind.String)
+            return long.TryParse(prop.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out value);
+        return false;
     }
 }
