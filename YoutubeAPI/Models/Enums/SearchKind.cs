@@ -23,5 +23,10 @@ public enum SearchKind
     /// <summary>
     ///     Search for playlists only.
     /// </summary>
-    Playlist
+    Playlist,
+
+    /// <summary>
+    ///     Search for currently active live streams.
+    /// </summary>
+    Live
 }

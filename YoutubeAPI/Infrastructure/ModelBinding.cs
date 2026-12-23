@@ -2,6 +2,7 @@ using YoutubeAPI.Models.Account;
 using YoutubeAPI.Models.Channels;
 using YoutubeAPI.Models.Comments;
 using YoutubeAPI.Models.Feeds;
+using YoutubeAPI.Models.Live;
 using YoutubeAPI.Models.Playlists;
 using YoutubeAPI.Models.Posts;
 using YoutubeAPI.Models.Search;
@@ -127,6 +128,9 @@ internal static class ModelBinding
                 break;
             case Comment comment:
                 comment.Owner = new ModelState<YouTubeClient?>(owner);
+                break;
+            case LiveStreamManifest liveManifest:
+                liveManifest.Owner = new ModelState<YouTubeClient?>(owner);
                 break;
         }
 

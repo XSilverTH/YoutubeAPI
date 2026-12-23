@@ -1,3 +1,4 @@
+using YoutubeAPI.Models.Live;
 using YoutubeAPI.Models.Streams;
 
 namespace YoutubeAPI.Downloads;
@@ -35,12 +36,39 @@ public sealed record DownloadOptions
     public bool EmbedThumbnail { get; init; }
     public int MaxRetries { get; init; } = 2;
     public bool KeepPartialOnInterruption { get; init; } = true;
+    /// <summary>Optional settings controlling live stream recording, wait-for-live, DVR start, and live chat archiving.</summary>
+    public LiveDownloadOptions? Live { get; init; }
+}
+
+/// <summary>
+///     Options controlling live broadcast recording and live chat / live chat replay archiving during downloads.
+/// </summary>
+public sealed record LiveDownloadOptions
+{
+    /// <summary>When <c>true</c> and DVR is available, start recording from the earliest available DVR segment rather than the live edge.</summary>
+    public bool FromStart { get; init; }
+
+    /// <summary>When <c>true</c> and the broadcast is upcoming, wait until it starts before recording.</summary>
+    public bool WaitForLive { get; init; }
+
+    /// <summary>Optional maximum time to wait for an upcoming broadcast to start.</summary>
+    public TimeSpan? WaitTimeout { get; init; }
+
+    /// <summary>Optional maximum media duration to record before cleanly finalizing the output.</summary>
+    public TimeSpan? MaxDuration { get; init; }
+
+    /// <summary>When <c>true</c>, archives live chat (during a live recording) or live chat replay (for a completed live stream) to a <c>.live_chat.ndjson</c> sidecar.</summary>
+    public bool WriteLiveChat { get; init; }
+
+    /// <summary>Selects the live chat filter view when <see cref="WriteLiveChat" /> is enabled. Defaults to <see cref="LiveChatMode.LiveChat" />.</summary>
+    public LiveChatMode LiveChatMode { get; init; } = LiveChatMode.LiveChat;
 }
 
 public enum DownloadState
 {
     Pending,
     Resolving,
+    WaitingForLive,
     Downloading,
     Muxing,
     PostProcessing,
@@ -57,7 +85,8 @@ public sealed record DownloadProgress(
     long? TotalBytes = null,
     double BytesPerSecond = 0,
     TimeSpan? Eta = null,
-    int? ActiveItag = null);
+    int? ActiveItag = null,
+    TimeSpan? RecordedDuration = null);
 
 public sealed record DownloadResult(
     YoutubeAPI.Models.ValueTypes.VideoId VideoId,

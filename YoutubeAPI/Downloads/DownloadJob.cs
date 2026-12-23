@@ -7,10 +7,15 @@ public sealed class DownloadJob
     private sealed class Attempt : IDisposable
     {
         internal readonly CancellationTokenSource Cancellation = new();
+        internal readonly CancellationTokenSource StopRecording = new();
         internal readonly TaskCompletionSource Quiesced = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal Task? Interruption;
 
-        public void Dispose() => Cancellation.Dispose();
+        public void Dispose()
+        {
+            Cancellation.Dispose();
+            StopRecording.Dispose();
+        }
     }
 
     private readonly object _sync = new();
@@ -24,6 +29,7 @@ public sealed class DownloadJob
     private bool _itemPaused;
     private bool _batchPaused;
     private bool _cancelled;
+    private bool _stopRequested;
     private bool _terminal;
 
     internal DownloadJob(VideoId videoId, Func<DownloadJob, CancellationToken, Task<DownloadResult>> work)
@@ -38,6 +44,31 @@ public sealed class DownloadJob
     public DownloadProgress Progress { get { lock (_sync) return _progress; } }
     public event Action<DownloadProgress>? ProgressChanged;
     public Task<DownloadResult> Completion => _completion.Task;
+    internal CancellationToken StopRecordingToken
+    {
+        get
+        {
+            lock (_sync)
+                return _attempt?.StopRecording.Token ?? (_stopRequested ? new CancellationToken(canceled: true) : CancellationToken.None);
+        }
+    }
+
+    /// <summary>
+    ///     Requests a graceful stop on an active live recording so already-recorded segments are finalized into a valid output file.
+    ///     Has no effect on non-live or already completed jobs.
+    /// </summary>
+    public Task StopRecordingAsync()
+    {
+        Attempt? active;
+        lock (_sync)
+        {
+            if (_terminal || _cancelled || _stopRequested)
+                return Task.CompletedTask;
+            _stopRequested = true;
+            active = _attempt;
+        }
+        return active is not null ? active.StopRecording.CancelAsync() : Task.CompletedTask;
+    }
 
     public Task<DownloadResult> WaitAsync(CancellationToken cancellationToken = default) =>
         Completion.WaitAsync(cancellationToken);
@@ -152,6 +183,8 @@ public sealed class DownloadJob
                     if (_cancelled) throw new OperationCanceledException();
                     if (IsPausedLocked()) continue;
                     attempt = new Attempt();
+                    if (_stopRequested)
+                        attempt.StopRecording.Cancel();
                     _attempt = attempt;
                 }
 

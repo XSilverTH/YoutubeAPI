@@ -18,7 +18,7 @@ internal static class SearchCommands
     {
         var search = new Command("search", "Search YouTube for videos, channels, and playlists.");
         var query = new Argument<string?>("query") { Arity = ArgumentArity.ZeroOrOne, Description = "Search query string." };
-        var kind = new Option<string>("--kind") { DefaultValueFactory = _ => "all", Description = "Filter search results: all, video, channel, playlist." };
+        var kind = new Option<string>("--kind") { DefaultValueFactory = _ => "all", Description = "Filter search results: all, video, channel, playlist, live." };
         search.Arguments.Add(query);
         search.Options.Add(kind);
         PaginationOptions.AddTo(search);
@@ -57,8 +57,8 @@ internal static class SearchCommands
             var value = result.GetValue(kindOpt) ?? "all";
             var searchKind = value.ToLowerInvariant() switch
             {
-                "all" => SearchKind.All, "video" => SearchKind.Video, "channel" => SearchKind.Channel, "playlist" => SearchKind.Playlist,
-                _ => throw new ArgumentException($"Invalid kind '{value}'. Valid values: all, video, channel, playlist.")
+                "all" => SearchKind.All, "video" => SearchKind.Video, "channel" => SearchKind.Channel, "playlist" => SearchKind.Playlist, "live" => SearchKind.Live,
+                _ => throw new ArgumentException($"Invalid kind '{value}'. Valid values: all, video, channel, playlist, live.")
             };
             request = new SearchRequest(query, searchKind);
         }

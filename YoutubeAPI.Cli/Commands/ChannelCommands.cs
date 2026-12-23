@@ -16,7 +16,7 @@ internal static class ChannelCommands
 {
     internal static Command Build(OptionDefinitions defs)
     {
-        var channel = new Command("channel", "Channel metadata, videos, playlists, and posts operations.");
+        var channel = new Command("channel", "Channel metadata, videos, live streams, playlists, and posts operations.");
         var info = new Command("info", "Retrieve full channel metadata.");
         var infoArg = new Argument<string>("channel") { Description = "Channel ID, handle, or URL." };
         info.Arguments.Add(infoArg);
@@ -31,6 +31,17 @@ internal static class ChannelCommands
         PaginationOptions.AddTo(videos);
         SetNetworkAction(videos, defs, (parse, globals, ct) => RunVideos(parse, globals, videosArg, sort, ct));
         channel.Subcommands.Add(videos);
+
+        var live = new Command("live", "Retrieve live streams from a channel's Live tab (or active live streams).");
+        var liveArg = new Argument<string?>("channel") { Arity = ArgumentArity.ZeroOrOne, Description = "Channel ID, handle, or URL." };
+        var liveSort = new Option<string>("--sort") { DefaultValueFactory = _ => "newest", Description = "Sort order: newest, popular, oldest." };
+        var activeOnly = new Option<bool>("--active") { Description = "Show only currently active live streams." };
+        live.Arguments.Add(liveArg);
+        live.Options.Add(liveSort);
+        live.Options.Add(activeOnly);
+        PaginationOptions.AddTo(live);
+        SetNetworkAction(live, defs, (parse, globals, ct) => RunLiveStreams(parse, globals, liveArg, liveSort, activeOnly, ct));
+        channel.Subcommands.Add(live);
 
         var playlists = new Command("playlists", "Retrieve public playlists created by a channel.");
         var playlistsArg = new Argument<string?>("channel") { Arity = ArgumentArity.ZeroOrOne, Description = "Channel ID, handle, or URL." };
@@ -89,6 +100,67 @@ internal static class ChannelCommands
         await OutputFormatter.ExecuteCollectionAsync(globals, pagination,
             token => client.Channels.GetVideosPageAsync(channelRef!.Value, order, token),
             (cont, token) => client.Channels.GetVideosPageAsync(cont, token), continuation,
+            CliJsonContext.Default.PageEnvelopeVideoSummary, CliJsonContext.Default.VideoSummary,
+            TableFormatter.RenderVideos, cont => cont.Export(), ct);
+        return 0;
+    }
+
+    private static async Task<int> RunLiveStreams(
+        ParseResult result,
+        GlobalOptions globals,
+        Argument<string?> arg,
+        Option<string> sortOpt,
+        Option<bool> activeOnlyOpt,
+        CancellationToken ct)
+    {
+        var activeOnly = result.GetValue(activeOnlyOpt);
+        var pagination = PaginationOptions.Parse(result);
+        var hasChannel = result.GetResult(arg) is { Implicit: false } && !string.IsNullOrWhiteSpace(result.GetValue(arg));
+        var hasSort = result.GetResult(sortOpt) is { Implicit: false };
+
+        if (activeOnly)
+        {
+            if (pagination.HasExplicitContinuation)
+                throw new ArgumentException("--active cannot be combined with --continuation.");
+            var raw = result.GetValue(arg);
+            if (string.IsNullOrWhiteSpace(raw))
+                throw new ArgumentException("Channel reference is required.");
+            var channelRef = ChannelReference.Parse(raw);
+            using var activeClient = CreateClient(globals);
+            var active = await activeClient.Channels.GetActiveLiveStreamsAsync(channelRef, ct);
+            OutputFormatter.ExecuteList(globals, active, CliJsonContext.Default.IReadOnlyListVideoSummary,
+                CliJsonContext.Default.VideoSummary, (items, writer) => TableFormatter.RenderVideos(items, null, writer));
+            return 0;
+        }
+
+        ChannelLiveStreamsContinuation? continuation = null;
+        ChannelReference? targetRef = null;
+        var order = ChannelVideoSort.Newest;
+        if (pagination.HasExplicitContinuation)
+        {
+            if (hasChannel) throw new ArgumentException("Channel reference cannot be specified when resuming with a continuation token.");
+            if (hasSort) throw new ArgumentException("--sort cannot be specified when resuming with a continuation token.");
+            continuation = ChannelLiveStreamsContinuation.Import(pagination.Continuation!);
+        }
+        else
+        {
+            var raw = result.GetValue(arg);
+            if (string.IsNullOrWhiteSpace(raw)) throw new ArgumentException("Channel reference is required when not resuming with a continuation token.");
+            targetRef = ChannelReference.Parse(raw);
+            var sort = (result.GetValue(sortOpt) ?? "newest").ToLowerInvariant();
+            order = sort switch
+            {
+                "newest" => ChannelVideoSort.Newest,
+                "popular" => ChannelVideoSort.Popular,
+                "oldest" => ChannelVideoSort.Oldest,
+                _ => throw new ArgumentException($"Invalid sort '{sort}'. Valid values: newest, popular, oldest.")
+            };
+        }
+
+        using var client = CreateClient(globals);
+        await OutputFormatter.ExecuteCollectionAsync(globals, pagination,
+            token => client.Channels.GetLiveStreamsPageAsync(targetRef!.Value, order, token),
+            (cont, token) => client.Channels.GetLiveStreamsPageAsync(cont, token), continuation,
             CliJsonContext.Default.PageEnvelopeVideoSummary, CliJsonContext.Default.VideoSummary,
             TableFormatter.RenderVideos, cont => cont.Export(), ct);
         return 0;

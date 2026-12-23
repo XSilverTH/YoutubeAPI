@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using YoutubeAPI.Models.Enums;
+using YoutubeAPI.Models.Live;
 using YoutubeAPI.Models.ValueTypes;
 using YoutubeAPI.Models.Videos;
 
@@ -119,3 +120,7 @@ public sealed record NotificationActionResult(
     [property: JsonPropertyName("success")] bool Success,
     [property: JsonPropertyName("action")] string Action,
     [property: JsonPropertyName("notificationId")] NotificationId NotificationId);
+
+public sealed record LiveChatArchiveResult(VideoId VideoId, string Path);
+
+public sealed record LiveChatSendResult(bool Success, VideoId VideoId, LiveChatTextMessage? Message);

@@ -46,6 +46,22 @@ public sealed record Channel(
         CancellationToken cancellationToken = default) =>
         Owner.RequireClient().Channels.GetVideosAsync(ChannelReference.FromId(Id), sort, cancellationToken);
 
+    public Task<Page<VideoSummary, ChannelLiveStreamsContinuation>> GetLiveStreamsPageAsync(
+        ChannelVideoSort sort = ChannelVideoSort.Newest,
+        CancellationToken cancellationToken = default) =>
+        Owner.RequireClient().Channels.GetLiveStreamsPageAsync(ChannelReference.FromId(Id), sort, cancellationToken);
+
+    public IAsyncEnumerable<VideoSummary> GetLiveStreamsAsync(
+        ChannelVideoSort sort = ChannelVideoSort.Newest,
+        CancellationToken cancellationToken = default) =>
+        Owner.RequireClient().Channels.GetLiveStreamsAsync(ChannelReference.FromId(Id), sort, cancellationToken);
+
+    public Task<Video?> GetActiveLiveStreamAsync(CancellationToken cancellationToken = default) =>
+        Owner.RequireClient().Channels.GetActiveLiveStreamAsync(ChannelReference.FromId(Id), cancellationToken);
+
+    public Task<IReadOnlyList<VideoSummary>> GetActiveLiveStreamsAsync(CancellationToken cancellationToken = default) =>
+        Owner.RequireClient().Channels.GetActiveLiveStreamsAsync(ChannelReference.FromId(Id), cancellationToken);
+
     public IAsyncEnumerable<PlaylistSummary> GetPlaylistsAsync(CancellationToken cancellationToken = default) =>
         Owner.RequireClient().Channels.GetPlaylistsAsync(ChannelReference.FromId(Id), cancellationToken);
 

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using YoutubeAPI.Models.Channels;
 using YoutubeAPI.Models.Common;
@@ -26,6 +27,7 @@ internal sealed class SearchHandler(InnerTubeSession session) : IYouTubeSearchHa
             SearchKind.Video => "EgIQAQ%3D%3D",
             SearchKind.Channel => "EgIQAg%3D%3D",
             SearchKind.Playlist => "EgIQAz%3D%3D",
+            SearchKind.Live => "EgJAAQ%3D%3D",
             _ => null
         };
 
@@ -237,9 +239,10 @@ internal sealed class SearchHandler(InnerTubeSession session) : IYouTubeSearchHa
         if (string.IsNullOrWhiteSpace(viewCountText))
             viewCountText = vr.GetText("shortViewCountText");
         var viewCount = ParseViewCountText(viewCountText);
+        var (liveState, concurrentViewers, scheduledStart) = ParseVideoRendererLiveMetadata(vr, viewCountText, publishedText, viewCount);
 
         var isShort = IsShortVideo(vr, duration);
-        var stats = new VideoStatistics(viewCount, null, null);
+        var stats = new VideoStatistics(liveState == LiveBroadcastState.Live ? null : viewCount, null, null);
         return new VideoSummary(
             videoId,
             title,
@@ -253,7 +256,10 @@ internal sealed class SearchHandler(InnerTubeSession session) : IYouTubeSearchHa
             stats)
         {
             Channels = channels,
-            PlaybackProgress = InnerTubeElement.ParsePlaybackProgress(vr)
+            PlaybackProgress = InnerTubeElement.ParsePlaybackProgress(vr),
+            LiveState = liveState,
+            ConcurrentViewers = concurrentViewers,
+            ScheduledStartTime = scheduledStart
         };
 
     }
@@ -353,7 +359,8 @@ internal sealed class SearchHandler(InnerTubeSession session) : IYouTubeSearchHa
 
         var metadata = lockup.GetPropertyOrDefault("metadata").GetPropertyOrDefault("lockupMetadataViewModel");
         var title = metadata.GetPropertyOrDefault("title").GetText();
-        var (publication, viewCount) = ParseLockupMetadataDetails(metadata);
+        var (publication, viewCount, liveState, concurrentViewers, scheduledStart) =
+            ParseLockupMetadataDetails(lockup, metadata);
         var thumbnails = lockup.GetPropertyOrDefault("contentImage").GetThumbnails();
 
         var isShort = contentType.Equals("LOCKUP_CONTENT_TYPE_SHORTS", StringComparison.OrdinalIgnoreCase) ||
@@ -411,7 +418,10 @@ internal sealed class SearchHandler(InnerTubeSession session) : IYouTubeSearchHa
                 new VideoStatistics(viewCount, null, null))
             {
                 Channels = channels,
-                PlaybackProgress = InnerTubeElement.ParsePlaybackProgress(lockup)
+                PlaybackProgress = InnerTubeElement.ParsePlaybackProgress(lockup),
+                LiveState = liveState,
+                ConcurrentViewers = concurrentViewers,
+                ScheduledStartTime = scheduledStart
             };
             return new VideoSearchResult(summary)
             {
@@ -480,18 +490,112 @@ internal sealed class SearchHandler(InnerTubeSession session) : IYouTubeSearchHa
             null);
     }
 
-    private static ((string? PublishedText, DateTimeOffset? PublishedAt) Publication, long? ViewCount)
-        ParseLockupMetadataDetails(JsonElement metadata)
+    private static (LiveBroadcastState State, long? ConcurrentViewers, DateTimeOffset? ScheduledStart)
+        ParseVideoRendererLiveMetadata(JsonElement vr, string? viewCountText, string? publishedText, long? parsedCount)
     {
+        var state = LiveBroadcastState.None;
+        DateTimeOffset? scheduledStart = null;
+
+        if (vr.TryGetProperty("upcomingEventData", out var upcoming) && upcoming.ValueKind == JsonValueKind.Object)
+        {
+            state = LiveBroadcastState.Upcoming;
+            if (upcoming.TryGetProperty("startTime", out var stEl) &&
+                long.TryParse(stEl.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var epoch) &&
+                epoch > 0)
+            {
+                scheduledStart = DateTimeOffset.FromUnixTimeSeconds(epoch);
+            }
+        }
+
+        if (state == LiveBroadcastState.None &&
+            vr.TryGetProperty("thumbnailOverlays", out var overlays) &&
+            overlays.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var overlay in overlays.EnumerateArray())
+            {
+                if (!overlay.TryGetProperty("thumbnailOverlayTimeStatusRenderer", out var tsr))
+                    continue;
+                var style = tsr.TryGetProperty("style", out var sEl) ? sEl.GetString() : null;
+                if (string.Equals(style, "LIVE", StringComparison.OrdinalIgnoreCase))
+                {
+                    state = LiveBroadcastState.Live;
+                    break;
+                }
+                if (string.Equals(style, "UPCOMING", StringComparison.OrdinalIgnoreCase))
+                {
+                    state = LiveBroadcastState.Upcoming;
+                    break;
+                }
+            }
+        }
+
+        if (state == LiveBroadcastState.None &&
+            vr.TryGetProperty("badges", out var badges) &&
+            badges.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var badge in badges.EnumerateArray())
+            {
+                if (!badge.TryGetProperty("metadataBadgeRenderer", out var mbr))
+                    continue;
+                var style = mbr.TryGetProperty("style", out var sEl) ? sEl.GetString() : null;
+                var label = mbr.GetText("label");
+                if (string.Equals(style, "BADGE_STYLE_TYPE_LIVE_NOW", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(label, "LIVE", StringComparison.OrdinalIgnoreCase))
+                {
+                    state = LiveBroadcastState.Live;
+                    break;
+                }
+                if (string.Equals(label, "UPCOMING", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(label, "PREMIERE", StringComparison.OrdinalIgnoreCase))
+                {
+                    state = LiveBroadcastState.Upcoming;
+                    break;
+                }
+            }
+        }
+
+        if (state == LiveBroadcastState.None && !string.IsNullOrWhiteSpace(viewCountText))
+        {
+            if (viewCountText.Contains("watching", StringComparison.OrdinalIgnoreCase))
+                state = LiveBroadcastState.Live;
+            else if (viewCountText.Contains("waiting", StringComparison.OrdinalIgnoreCase))
+                state = LiveBroadcastState.Upcoming;
+        }
+
+        if (state == LiveBroadcastState.None && !string.IsNullOrWhiteSpace(publishedText) &&
+            publishedText.StartsWith("Streamed", StringComparison.OrdinalIgnoreCase))
+        {
+            state = LiveBroadcastState.Ended;
+        }
+
+        long? concurrentViewers = null;
+        if (state == LiveBroadcastState.Live ||
+            (!string.IsNullOrWhiteSpace(viewCountText) &&
+             (viewCountText.Contains("watching", StringComparison.OrdinalIgnoreCase) ||
+              viewCountText.Contains("waiting", StringComparison.OrdinalIgnoreCase))))
+        {
+            concurrentViewers = parsedCount;
+        }
+
+        return (state, concurrentViewers, scheduledStart);
+    }
+
+    private static ((string? PublishedText, DateTimeOffset? PublishedAt) Publication, long? ViewCount,
+        LiveBroadcastState LiveState, long? ConcurrentViewers, DateTimeOffset? ScheduledStart)
+        ParseLockupMetadataDetails(JsonElement lockup, JsonElement metadata)
+    {
+        var liveState = DetectLockupBadgeLiveState(lockup);
+        string? publishedText = null;
+        DateTimeOffset? publishedAt = null;
+        long? viewCount = null;
+        long? concurrentViewers = null;
+        DateTimeOffset? scheduledStart = null;
+
         if (!metadata.TryGetProperty("metadata", out var metadataNode) ||
             !metadataNode.TryGetProperty("contentMetadataViewModel", out var contentMetadata) ||
             !contentMetadata.TryGetProperty("metadataRows", out var rows) ||
             rows.ValueKind != JsonValueKind.Array)
-            return ((null, null), null);
-
-        string? publishedText = null;
-        DateTimeOffset? publishedAt = null;
-        long? viewCount = null;
+            return ((null, null), null, liveState, null, null);
 
         foreach (var row in rows.EnumerateArray())
         {
@@ -505,6 +609,33 @@ internal sealed class SearchHandler(InnerTubeSession session) : IYouTubeSearchHa
                 if (string.IsNullOrWhiteSpace(value))
                     continue;
 
+                if (value.Contains("watching", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (liveState == LiveBroadcastState.None)
+                        liveState = LiveBroadcastState.Live;
+                    concurrentViewers ??= ParseViewCountText(value);
+                    continue;
+                }
+
+                if (value.Contains("waiting", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (liveState == LiveBroadcastState.None)
+                        liveState = LiveBroadcastState.Upcoming;
+                    concurrentViewers ??= ParseViewCountText(value);
+                    continue;
+                }
+
+                if (value.StartsWith("Scheduled for", StringComparison.OrdinalIgnoreCase) ||
+                    value.StartsWith("Premieres", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (liveState == LiveBroadcastState.None)
+                        liveState = LiveBroadcastState.Upcoming;
+                    publishedText ??= value;
+                    if (scheduledStart is null && TryParseScheduledDateText(value, out var parsedScheduled))
+                        scheduledStart = parsedScheduled;
+                    continue;
+                }
+
                 if (publishedAt is null)
                 {
                     var parsedDate = InnerTubeElement.ParseRelativeDate(value);
@@ -512,6 +643,11 @@ internal sealed class SearchHandler(InnerTubeSession session) : IYouTubeSearchHa
                     {
                         publishedText = value;
                         publishedAt = parsedDate;
+                        if (liveState == LiveBroadcastState.None &&
+                            value.StartsWith("Streamed", StringComparison.OrdinalIgnoreCase))
+                        {
+                            liveState = LiveBroadcastState.Ended;
+                        }
                         continue;
                     }
                 }
@@ -521,7 +657,85 @@ internal sealed class SearchHandler(InnerTubeSession session) : IYouTubeSearchHa
             }
         }
 
-        return ((publishedText, publishedAt), viewCount);
+        return ((publishedText, publishedAt), viewCount, liveState, concurrentViewers, scheduledStart);
+    }
+
+    private static LiveBroadcastState DetectLockupBadgeLiveState(JsonElement lockup)
+    {
+        if (!lockup.TryGetProperty("contentImage", out var contentImage) ||
+            !contentImage.TryGetProperty("thumbnailViewModel", out var tvm) ||
+            !tvm.TryGetProperty("overlays", out var overlays) ||
+            overlays.ValueKind != JsonValueKind.Array)
+            return LiveBroadcastState.None;
+
+        return FindLiveBadgeInOverlays(overlays, 0);
+    }
+
+    private static LiveBroadcastState FindLiveBadgeInOverlays(JsonElement node, int depth)
+    {
+        if (depth > 8)
+            return LiveBroadcastState.None;
+
+        if (node.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in node.EnumerateArray())
+            {
+                var found = FindLiveBadgeInOverlays(item, depth + 1);
+                if (found != LiveBroadcastState.None)
+                    return found;
+            }
+            return LiveBroadcastState.None;
+        }
+
+        if (node.ValueKind != JsonValueKind.Object)
+            return LiveBroadcastState.None;
+
+        if (node.TryGetProperty("badgeStyle", out var styleEl) && styleEl.ValueKind == JsonValueKind.String)
+        {
+            var style = styleEl.GetString();
+            if (string.Equals(style, "THUMBNAIL_OVERLAY_BADGE_STYLE_LIVE", StringComparison.OrdinalIgnoreCase))
+                return LiveBroadcastState.Live;
+            if (string.Equals(style, "THUMBNAIL_OVERLAY_BADGE_STYLE_UPCOMING", StringComparison.OrdinalIgnoreCase))
+                return LiveBroadcastState.Upcoming;
+        }
+
+        if (node.TryGetProperty("thumbnailBadgeViewModel", out var badgeVm))
+        {
+            var found = FindLiveBadgeInOverlays(badgeVm, depth + 1);
+            if (found != LiveBroadcastState.None)
+                return found;
+            var text = badgeVm.GetText("text");
+            if (string.Equals(text, "LIVE", StringComparison.OrdinalIgnoreCase))
+                return LiveBroadcastState.Live;
+            if (string.Equals(text, "UPCOMING", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(text, "PREMIERE", StringComparison.OrdinalIgnoreCase))
+                return LiveBroadcastState.Upcoming;
+        }
+
+        foreach (var prop in node.EnumerateObject())
+        {
+            if (prop.Value.ValueKind is JsonValueKind.Object or JsonValueKind.Array)
+            {
+                var found = FindLiveBadgeInOverlays(prop.Value, depth + 1);
+                if (found != LiveBroadcastState.None)
+                    return found;
+            }
+        }
+
+        return LiveBroadcastState.None;
+    }
+
+    private static bool TryParseScheduledDateText(string text, out DateTimeOffset scheduled)
+    {
+        scheduled = default;
+        var span = text.AsSpan().Trim();
+        if (span.StartsWith("Scheduled for ", StringComparison.OrdinalIgnoreCase))
+            span = span["Scheduled for ".Length..];
+        else if (span.StartsWith("Premieres ", StringComparison.OrdinalIgnoreCase))
+            span = span["Premieres ".Length..];
+
+        return DateTimeOffset.TryParse(span.ToString(), CultureInfo.InvariantCulture,
+            DateTimeStyles.AllowWhiteSpaces | DateTimeStyles.AssumeUniversal, out scheduled);
     }
 
     private static long? ParseViewCountText(string? text)

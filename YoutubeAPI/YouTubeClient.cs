@@ -13,6 +13,7 @@ public interface IYouTubeClient : IDisposable
     IChannelsClient Channels { get; }
     IPlaylistsClient Playlists { get; }
     IPostsClient Posts { get; }
+    ILiveClient Live { get; }
     ISearchClient Search { get; }
     IAccountClient Account { get; }
     IDownloadsClient Downloads { get; }
@@ -61,13 +62,15 @@ public sealed class YouTubeClient : IYouTubeClient
         var searchHandler = new SearchHandler(_session);
         var suggestionsHandler = new SuggestionsHandler(_session);
         var postsHandler = new PostsHandler(_session);
-        var channelsHandler = new ChannelsHandler(_session, postsHandler);
+        var channelsHandler = new ChannelsHandler(_session, postsHandler, videosHandler);
         var playlistsHandler = new PlaylistsHandler(_session);
         var commentsHandler = new CommentsHandler(_session);
         var feedsHandler = new FeedsHandler(_session);
         var accountHandler = new AccountHandler(_session);
         var notificationsHandler = new NotificationsHandler(_session);
         var ratingsHandler = new RatingsHandler(_session);
+        var liveChatHandler = new LiveChatHandler(_session);
+        var liveHandler = new LiveHandler(_session, liveChatHandler);
 
         var commentsClient = new YouTubeCommentsClient(commentsHandler);
         var notificationsClient = new YouTubeNotificationsClient(notificationsHandler, _session);
@@ -76,6 +79,7 @@ public sealed class YouTubeClient : IYouTubeClient
         Channels = new YouTubeChannelsClient(channelsHandler, accountHandler);
         Playlists = new YouTubePlaylistsClient(playlistsHandler);
         Posts = new YouTubePostsClient(postsHandler, commentsClient, _session);
+        Live = new YouTubeLiveClient(liveHandler);
         Hype = new YouTubeHypeClient(_session);
         Account = new YouTubeAccountClient(accountHandler, feedsHandler, notificationsClient);
         Downloads = new YouTubeDownloadsClient(this, _session);
@@ -105,6 +109,11 @@ public sealed class YouTubeClient : IYouTubeClient
     ///     Gets the channel posts operations client.
     /// </summary>
     public IPostsClient Posts { get; }
+
+    /// <summary>
+    ///     Gets the live streaming, live chat, live chat replay, and real-time updates client.
+    /// </summary>
+    public ILiveClient Live { get; }
 
     /// <summary>Gets the Hype leaderboard and free Hype operations client.</summary>
     public IHypeClient Hype { get; }
