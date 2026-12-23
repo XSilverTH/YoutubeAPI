@@ -106,8 +106,92 @@ internal static class AccountCommands
         }, _ => "Clear the authenticated user's entire watch history?");
         history.Subcommands.Add(clear);
         account.Subcommands.Add(history);
+
+        var notifications = new Command("notifications", "View and manage YouTube notification bell items.");
+        PaginationOptions.AddTo(notifications);
+        RegisterNotificationsList(notifications, defs);
+
+        var notifList = new Command("list", "List notifications from the notification bell.");
+        PaginationOptions.AddTo(notifList);
+        RegisterNotificationsList(notifList, defs);
+        notifications.Subcommands.Add(notifList);
+
+        var notifCount = new Command("count", "Get the current unread notification badge count.");
+        SetNetworkAction(notifCount, defs, async (parse, options, ct) =>
+        {
+            using var client = CreateClient(options);
+            var count = await client.Account.Notifications.GetUnreadCountAsync(ct);
+            OutputFormatter.ExecuteSingle(options, new NotificationCountResult(count),
+                CliJsonContext.Default.NotificationCountResult, TableFormatter.RenderNotificationCount);
+            return 0;
+        });
+        notifications.Subcommands.Add(notifCount);
+
+        var notifRead = new Command("read", "Mark a notification as read.");
+        var readIdArg = new Argument<string>("notification-id") { Description = "Notification ID." };
+        notifRead.Arguments.Add(readIdArg);
+        SetNetworkAction(notifRead, defs, async (parse, options, ct) =>
+        {
+            var raw = parse.GetValue(readIdArg);
+            if (string.IsNullOrWhiteSpace(raw)) throw new ArgumentException("Notification ID is required.");
+            var id = NotificationId.Parse(raw);
+            using var client = CreateClient(options);
+            await client.Account.Notifications.MarkAsReadAsync(id, ct);
+            OutputFormatter.ExecuteSingle(options, new NotificationActionResult(true, "read", id),
+                CliJsonContext.Default.NotificationActionResult,
+                (result, writer) => writer.WriteLine($"✓ Marked notification {result.NotificationId.Value} as read"));
+            return 0;
+        });
+        notifications.Subcommands.Add(notifRead);
+
+        var notifHide = new Command("hide", "Hide (dismiss) a notification from the notification bell.");
+        var hideIdArg = new Argument<string>("notification-id") { Description = "Notification ID." };
+        notifHide.Arguments.Add(hideIdArg);
+        SetNetworkAction(notifHide, defs, async (parse, options, ct) =>
+        {
+            var raw = parse.GetValue(hideIdArg);
+            if (string.IsNullOrWhiteSpace(raw)) throw new ArgumentException("Notification ID is required.");
+            var id = NotificationId.Parse(raw);
+            using var client = CreateClient(options);
+            await client.Account.Notifications.HideAsync(id, ct);
+            OutputFormatter.ExecuteSingle(options, new NotificationActionResult(true, "hide", id),
+                CliJsonContext.Default.NotificationActionResult,
+                (result, writer) => writer.WriteLine($"✓ Hid notification {result.NotificationId.Value}"));
+            return 0;
+        });
+        notifications.Subcommands.Add(notifHide);
+
+        var notifMute = new Command("mute", "Turn off notifications from the channel that sent a notification.");
+        var muteIdArg = new Argument<string>("notification-id") { Description = "Notification ID." };
+        notifMute.Arguments.Add(muteIdArg);
+        SetNetworkAction(notifMute, defs, async (parse, options, ct) =>
+        {
+            var raw = parse.GetValue(muteIdArg);
+            if (string.IsNullOrWhiteSpace(raw)) throw new ArgumentException("Notification ID is required.");
+            var id = NotificationId.Parse(raw);
+            using var client = CreateClient(options);
+            await client.Account.Notifications.MuteChannelAsync(id, ct);
+            OutputFormatter.ExecuteSingle(options, new NotificationActionResult(true, "mute", id),
+                CliJsonContext.Default.NotificationActionResult,
+                (result, writer) => writer.WriteLine($"✓ Turned off channel notifications for {result.NotificationId.Value}"));
+            return 0;
+        }, parse => $"Turn off notifications from the channel for notification '{parse.GetValue(muteIdArg)}'?");
+        notifications.Subcommands.Add(notifMute);
+
+        account.Subcommands.Add(notifications);
         return account;
     }
+
+    private static void RegisterNotificationsList(Command command, OptionDefinitions defs) => SetNetworkAction(command, defs, async (parse, options, ct) =>
+    {
+        var pagination = PaginationOptions.Parse(parse);
+        var initial = pagination.HasExplicitContinuation ? NotificationsContinuation.Import(pagination.Continuation!) : null;
+        using var client = CreateClient(options);
+        await OutputFormatter.ExecuteCollectionAsync(options, pagination, token => client.Account.Notifications.GetPageAsync(token),
+            (cont, token) => client.Account.Notifications.GetPageAsync(cont, token), initial, CliJsonContext.Default.PageEnvelopeNotification,
+            CliJsonContext.Default.Notification, TableFormatter.RenderNotifications, cont => cont.Export(), ct);
+        return 0;
+    });
 
     private static void RegisterHistoryList(Command command, OptionDefinitions defs) => SetNetworkAction(command, defs, async (parse, options, ct) =>
     {

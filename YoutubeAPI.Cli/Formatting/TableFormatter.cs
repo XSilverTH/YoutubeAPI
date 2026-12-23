@@ -303,6 +303,36 @@ public static class TableFormatter
         RenderContinuation(next, writer);
     }
 
+    public static void RenderNotifications(IReadOnlyList<Notification> items, string? next, TextWriter writer)
+    {
+        var headers = new[] { "State", "ID", "Message", "Sent", "Target" };
+        var rows = new List<IReadOnlyList<string>>(items.Count);
+
+        foreach (var n in items)
+        {
+            var state = n.IsRead ? "read" : "unread";
+            var target = n.Target switch
+            {
+                VideoNotificationTarget v when v.LinkedCommentId is { } lc => $"video:{v.VideoId.Value} (comment:{lc.Value})",
+                VideoNotificationTarget v => $"video:{v.VideoId.Value}",
+                PostNotificationTarget p when p.LinkedCommentId is { } lc => $"post:{p.PostId.Value} (comment:{lc.Value})",
+                PostNotificationTarget p => $"post:{p.PostId.Value}",
+                ChannelNotificationTarget c => $"channel:{c.ChannelId.Value}",
+                PlaylistNotificationTarget pl => $"playlist:{pl.PlaylistId.Value}",
+                UrlNotificationTarget u => u.Url?.AbsoluteUri ?? "-",
+                _ => "-"
+            };
+
+            rows.Add([state, n.Id.Value, SingleLinePreview(n.Message), string.IsNullOrWhiteSpace(n.SentText) ? "-" : n.SentText, target]);
+        }
+
+        RenderTable(headers, rows, writer);
+        RenderContinuation(next, writer);
+    }
+
+    public static void RenderNotificationCount(NotificationCountResult result, TextWriter writer) =>
+        writer.WriteLine($"Unread notifications: {result.UnreadCount}");
+
     public static void RenderHypeShelves(IReadOnlyList<HypeShelfOutput> shelves, TextWriter writer)
     {
         foreach (var shelf in shelves)

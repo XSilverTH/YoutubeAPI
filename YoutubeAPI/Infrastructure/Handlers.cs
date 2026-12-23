@@ -161,6 +161,18 @@ internal interface IYouTubeAccountHandler
     Task ClearHistoryAsync(CancellationToken cancellationToken);
 }
 
+internal interface IYouTubeNotificationsHandler
+{
+    Task<int> GetUnreadCountAsync(CancellationToken cancellationToken);
+    Task<Page<Notification, NotificationsContinuation>> GetPageAsync(CancellationToken cancellationToken);
+
+    Task<Page<Notification, NotificationsContinuation>> GetPageAsync(
+        NotificationsContinuation continuation,
+        CancellationToken cancellationToken);
+
+    Task PerformActionAsync(NotificationAction action, CancellationToken cancellationToken);
+}
+
 internal interface IYouTubeRatingsHandler
 {
     Task<VideoRating> GetAsync(VideoId videoId, CancellationToken cancellationToken);

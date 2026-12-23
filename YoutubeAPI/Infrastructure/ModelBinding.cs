@@ -1,3 +1,4 @@
+using YoutubeAPI.Models.Account;
 using YoutubeAPI.Models.Channels;
 using YoutubeAPI.Models.Comments;
 using YoutubeAPI.Models.Feeds;
@@ -113,6 +114,11 @@ internal static class ModelBinding
                 break;
             case HistoryEntry history:
                 Attach(owner, history.Item);
+                break;
+            case Notification notification:
+                notification.Owner = new ModelState<YouTubeClient?>(owner);
+                if (notification.Target is not null)
+                    notification.Target.Owner = new ModelState<YouTubeClient?>(owner);
                 break;
             case CommentThread thread:
                 thread.Owner = new ModelState<YouTubeClient?>(owner);

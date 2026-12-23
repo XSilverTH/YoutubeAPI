@@ -9,6 +9,7 @@ namespace YoutubeAPI.Clients;
 
 public interface IAccountClient
 {
+    INotificationsClient Notifications { get; }
     Task<Profile> GetProfileAsync(CancellationToken cancellationToken = default);
     Task RemoveHistoryEntryAsync(HistoryEntryId entryId, CancellationToken cancellationToken = default);
     Task ClearHistoryAsync(CancellationToken cancellationToken = default);
@@ -32,11 +33,17 @@ public sealed class YouTubeAccountClient : IAccountClient
     private readonly IYouTubeAccountHandler _handler;
     private readonly IYouTubeFeedsHandler _feeds;
 
-    internal YouTubeAccountClient(IYouTubeAccountHandler handler, IYouTubeFeedsHandler feeds)
+    internal YouTubeAccountClient(
+        IYouTubeAccountHandler handler,
+        IYouTubeFeedsHandler feeds,
+        INotificationsClient notifications)
     {
         _handler = handler;
         _feeds = feeds;
+        Notifications = notifications;
     }
+
+    public INotificationsClient Notifications { get; }
 
     public Task<Profile> GetProfileAsync(CancellationToken cancellationToken = default) => _handler.GetProfileAsync(cancellationToken);
     public Task RemoveHistoryEntryAsync(HistoryEntryId entryId, CancellationToken cancellationToken = default) => _handler.RemoveHistoryEntryAsync(entryId, cancellationToken);

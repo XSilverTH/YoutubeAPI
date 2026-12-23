@@ -66,16 +66,18 @@ public sealed class YouTubeClient : IYouTubeClient
         var commentsHandler = new CommentsHandler(_session);
         var feedsHandler = new FeedsHandler(_session);
         var accountHandler = new AccountHandler(_session);
+        var notificationsHandler = new NotificationsHandler(_session);
         var ratingsHandler = new RatingsHandler(_session);
 
         var commentsClient = new YouTubeCommentsClient(commentsHandler);
+        var notificationsClient = new YouTubeNotificationsClient(notificationsHandler, _session);
         Videos = new YouTubeVideosClient(videosHandler, ratingsHandler, commentsClient, _session);
         Search = new YouTubeSearchClient(searchHandler, suggestionsHandler);
         Channels = new YouTubeChannelsClient(channelsHandler, accountHandler);
         Playlists = new YouTubePlaylistsClient(playlistsHandler);
         Posts = new YouTubePostsClient(postsHandler, commentsClient, _session);
         Hype = new YouTubeHypeClient(_session);
-        Account = new YouTubeAccountClient(accountHandler, feedsHandler);
+        Account = new YouTubeAccountClient(accountHandler, feedsHandler, notificationsClient);
         Downloads = new YouTubeDownloadsClient(this, _session);
     }
 

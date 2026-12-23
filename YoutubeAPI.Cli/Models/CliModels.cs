@@ -111,3 +111,11 @@ public sealed record PostActionResult(
 public sealed record TranslateResult(CommentId CommentId, string Text);
 
 public sealed record StoryboardFileResult(VideoId VideoId, string Path);
+
+public sealed record NotificationCountResult(
+    [property: JsonPropertyName("unreadCount")] int UnreadCount);
+
+public sealed record NotificationActionResult(
+    [property: JsonPropertyName("success")] bool Success,
+    [property: JsonPropertyName("action")] string Action,
+    [property: JsonPropertyName("notificationId")] NotificationId NotificationId);

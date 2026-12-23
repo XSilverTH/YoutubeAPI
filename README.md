@@ -28,7 +28,7 @@ var video = await yt.Videos.GetAsync("https://www.youtube.com/watch?v=dQw4w9WgXc
 Console.WriteLine(video.Title);
 ```
 
-`YouTubeClient` exposes `Videos`, `Search`, `Channels`, `Playlists`, `Posts`, `Hype`, `Account`, and `Downloads`. Video operations also expose comments as `Videos.Comments`.
+`YouTubeClient` exposes `Videos`, `Search`, `Channels`, `Playlists`, `Posts`, `Hype`, `Account`, and `Downloads`. Video operations also expose comments as `Videos.Comments`, and account operations expose the notification bell as `Account.Notifications`.
 
 ## YouTube Hype
 
@@ -430,9 +430,36 @@ using var yt = new YouTubeClient(new YouTubeClientOptions { Authentication = aut
 
 Treat the cookie file and authentication object as secrets: keep the file out of source control, restrict its permissions, and never log its contents. Do not print cookie values or request headers. The library does not require environment variables for authentication.
 
-## Account, ratings, comments, and history
+## Account, notifications, ratings, comments, and history
 
 Use `Account.GetProfileAsync` and the home, subscriptions, subscribed-channels, and history feed methods as needed. Subscribe and unsubscribe through `Channels`, for example `await yt.Channels.SubscribeAsync("@handle")` or `await yt.Channels.SubscribeAsync(ChannelReference.FromId(channelId))`, and the corresponding `UnsubscribeAsync` overloads. History can be read, removed one entry at a time with `RemoveHistoryEntryAsync`, or cleared with `ClearHistoryAsync`. These are explicit actions; the client does not automatically change account state.
+
+### Notifications
+
+With an authenticated client, `Account.Notifications` provides access to YouTube's notification bell: check the unread badge count without opening the menu, page or stream notifications, inspect typed targets (`VideoNotificationTarget`, `PostNotificationTarget`, `ChannelNotificationTarget`, `PlaylistNotificationTarget`, `UrlNotificationTarget`), and act on individual notifications:
+
+```csharp
+using YoutubeAPI;
+using YoutubeAPI.Models.Account;
+
+int unread = await yt.Account.Notifications.GetUnreadCountAsync();
+
+await foreach (var notification in yt.Account.Notifications.GetAsync())
+{
+    Console.WriteLine($"{(notification.IsRead ? " " : "*")} {notification.Message} ({notification.SentText})");
+
+    if (notification.Target is VideoNotificationTarget videoTarget)
+    {
+        var video = await videoTarget.GetVideoAsync();
+        Console.WriteLine($"  -> {video.Title}");
+    }
+
+    if (!notification.IsRead && notification.CanMarkAsRead)
+        await notification.MarkAsReadAsync();
+}
+```
+
+Bound `Notification` instances expose `MarkAsReadAsync()`, `HideAsync()`, and `MuteChannelAsync()` (guarded by `CanMarkAsRead`, `CanHide`, and `CanMuteChannel`), and `Account.Notifications` also accepts a `NotificationId` or raw ID string for detached/CLI workflows. From the CLI, use `ytapi account notifications` (`list`, `count`, `read <id>`, `hide <id>`, `mute <id>`).
 
 Videos expose `GetRatingAsync` and `RateAsync` (for example, `VideoRating.Like`, `Dislike`, or `None`). Comments are available through `Videos.Comments`: fetch threads/replies, create a comment with `CreateAsync(videoId, text)`, or reply with `ReplyAsync(parentComment, text)`. Each thread has a `TopLevelComment`; use `thread.GetRepliesAsync(cancellationToken)` to enumerate its replies. Bound comment models also offer fluent actions such as `comment.ReplyAsync(text)`, `EditAsync`, `DeleteAsync`, `LikeAsync`, and `UnlikeAsync`. Check the model's `CanReply`, `CanEdit`, `CanDelete`, and `CanLike` flags before offering actions in a UI; permission depends on the specific comment and viewer.
 
@@ -457,7 +484,7 @@ Declare `CancellationToken cancellationToken`, `TimeSpan position`, and the play
 
 ## Transport and model lifetime
 
-The default `YouTubeClient` creates and owns its HTTP transport. If you pass an `HttpClient`, you own that transport's lifetime and should dispose it yourself; the client uses it but does not take ownership. The library exposes `IYouTubeClient`, `IVideosClient`, `ISearchClient`, `IChannelsClient`, `IPlaylistsClient`, `IAccountClient`, `ICommentsClient`, and `IDownloadsClient` for consumers that want to depend on abstractions. For example:
+The default `YouTubeClient` creates and owns its HTTP transport. If you pass an `HttpClient`, you own that transport's lifetime and should dispose it yourself; the client uses it but does not take ownership. The library exposes `IYouTubeClient`, `IVideosClient`, `ISearchClient`, `IChannelsClient`, `IPlaylistsClient`, `IPostsClient`, `IAccountClient`, `INotificationsClient`, `ICommentsClient`, and `IDownloadsClient` for consumers that want to depend on abstractions. For example:
 
 ```csharp
 using var http = new HttpClient();
