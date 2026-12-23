@@ -50,4 +50,20 @@ public sealed record VideoSummary(
 
     public IAsyncEnumerable<LiveChatEvent> StreamLiveChatAsync(LiveChatMode mode = LiveChatMode.TopChat, CancellationToken cancellationToken = default) =>
         Owner.RequireClient().Live.StreamChatAsync(Id, mode, cancellationToken);
+
+    public Task AddToPlaylistAsync(PlaylistId playlistId, CancellationToken cancellationToken = default) =>
+        Owner.RequireClient().Playlists.AddVideoAsync(playlistId, Id, cancellationToken);
+
+    public Task AddToPlaylistAsync(string playlistId, CancellationToken cancellationToken = default) =>
+        Owner.RequireClient().Playlists.AddVideoAsync(playlistId, Id, cancellationToken);
+
+    public Task AddToWatchLaterAsync(CancellationToken cancellationToken = default) =>
+        Owner.RequireClient().Playlists.AddToWatchLaterAsync(Id, cancellationToken);
+
+    public Task RemoveFromWatchLaterAsync(CancellationToken cancellationToken = default) =>
+        Owner.RequireClient().Playlists.RemoveFromWatchLaterAsync(Id, cancellationToken);
+
+    public Task<IReadOnlyList<YoutubeAPI.Models.Playlists.PlaylistMembership>> GetPlaylistMembershipsAsync(
+        CancellationToken cancellationToken = default) =>
+        Owner.RequireClient().Playlists.GetMembershipsAsync(Id, cancellationToken);
 }

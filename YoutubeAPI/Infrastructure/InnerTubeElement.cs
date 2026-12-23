@@ -21,6 +21,9 @@ internal static partial class InnerTubeElement
     [
         "thumbnail",
         "thumbnailViewModel",
+        "collectionThumbnailViewModel",
+        "primaryThumbnail",
+        "contentPreviewImageViewModel",
         "channelThumbnailWithLinkRenderer",
         "decoratedAvatarViewModel",
         "avatar",
@@ -227,6 +230,16 @@ internal static partial class InnerTubeElement
                 var tracking = cir.TryGetProperty("trackingParams", out var tp) ? tp.GetString() : null;
                 if (cir.TryGetProperty("continuationEndpoint", out var ep) &&
                     ep.TryGetProperty("continuationCommand", out var cc) &&
+                    cc.TryGetProperty("token", out var tok))
+                    return (tok.GetString(), tracking);
+            }
+
+            if (element.TryGetProperty("continuationItemViewModel", out var civm) &&
+                civm.TryGetProperty("continuationCommand", out var civmCmd))
+            {
+                var inner = civmCmd.TryGetProperty("innertubeCommand", out var itc) ? itc : civmCmd;
+                var tracking = inner.TryGetProperty("clickTrackingParams", out var tp) ? tp.GetString() : null;
+                if (inner.TryGetProperty("continuationCommand", out var cc) &&
                     cc.TryGetProperty("token", out var tok))
                     return (tok.GetString(), tracking);
             }

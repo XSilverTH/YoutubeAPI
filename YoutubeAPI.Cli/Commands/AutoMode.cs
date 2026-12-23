@@ -35,6 +35,9 @@ internal static class AutoMode
     {
         Download,
         BrowseItems,
+        BrowseView,
+        Save,
+        Unsave,
         Leave
     }
 
@@ -254,6 +257,15 @@ internal static class AutoMode
                 .UseConverter(FormatChoice);
             prompt.AddChoice(new(PlaylistAction.Download, "Download playlist"));
             prompt.AddChoice(new(PlaylistAction.BrowseItems, "Browse items"));
+            if (playlist.Views.Count > 1)
+                prompt.AddChoice(new(PlaylistAction.BrowseView, "Browse by sort / filter view"));
+            if (!playlist.IsEditable && !playlist.IsInfinite)
+            {
+                if (playlist.IsSaved == true)
+                    prompt.AddChoice(new(PlaylistAction.Unsave, "Remove from saved playlists"));
+                else
+                    prompt.AddChoice(new(PlaylistAction.Save, "Save playlist to library"));
+            }
             prompt.AddChoice(new(PlaylistAction.Leave, canGoBack ? "Back" : "Exit"));
 
             var selected = (await console.PromptAsync(prompt, token)).Value;
@@ -273,9 +285,37 @@ internal static class AutoMode
                     break;
 
                 case PlaylistAction.BrowseItems:
-                    var itemExit = await BrowsePlaylistItemsAsync(client, playlist.Id, global, config, console, output, token);
+                    var itemExit = await BrowsePlaylistItemsAsync(client, playlist.Id, null, global, config, console, output, token);
                     if (itemExit != 0)
                         exitCode = itemExit;
+                    break;
+
+                case PlaylistAction.BrowseView:
+                    var viewPrompt = new SelectionPrompt<DownloadPrompt.Choice<PlaylistView?>>()
+                        .Title("Select playlist view:")
+                        .UseConverter(FormatChoice);
+                    foreach (var v in playlist.Views)
+                        viewPrompt.AddChoice(new(v, v.IsSelected ? $"{v.Title} (current)" : v.Title));
+                    viewPrompt.AddChoice(new(null, "Back"));
+                    var chosenView = (await console.PromptAsync(viewPrompt, token)).Value;
+                    if (chosenView is not null)
+                    {
+                        var viewExit = await BrowsePlaylistItemsAsync(client, playlist.Id, chosenView, global, config, console, output, token);
+                        if (viewExit != 0)
+                            exitCode = viewExit;
+                    }
+                    break;
+
+                case PlaylistAction.Save:
+                    await TryMutateAsync(console, global, output, "Saving playlist…",
+                        ct => client.Playlists.SaveAsync(playlist.Id, ct),
+                        $"Saved {playlist.Title} to your library.", token);
+                    break;
+
+                case PlaylistAction.Unsave:
+                    await TryMutateAsync(console, global, output, "Removing saved playlist…",
+                        ct => client.Playlists.UnsaveAsync(playlist.Id, ct),
+                        $"Removed {playlist.Title} from your library.", token);
                     break;
 
                 case PlaylistAction.Leave:
@@ -537,6 +577,7 @@ internal static class AutoMode
     private static async Task<int> BrowsePlaylistItemsAsync(
         YouTubeClient client,
         PlaylistId playlistId,
+        PlaylistView? view,
         GlobalOptions global,
         CliConfig config,
         IAnsiConsole console,
@@ -548,7 +589,9 @@ internal static class AutoMode
             global,
             output,
             "Fetching playlist items…",
-            async ct => (await client.Playlists.GetItemsPageAsync(playlistId, ct)).Items
+            async ct => (view is not null
+                    ? await client.Playlists.GetItemsPageAsync(view, ct)
+                    : await client.Playlists.GetItemsPageAsync(playlistId, ct)).Items
                 .Where(static item => item.IsAvailable && item.Video is not null)
                 .ToList(),
             "No available videos found in this playlist.",

@@ -60,13 +60,22 @@ internal static class ModelBinding
             case Playlist playlist:
                 playlist.Owner = new ModelState<YouTubeClient?>(owner);
                 if (playlist.Author is not null) Attach(owner, playlist.Author);
+                foreach (var view in playlist.Views)
+                    view.Owner = new ModelState<YouTubeClient?>(owner);
                 break;
             case PlaylistSummary playlistSummary:
                 playlistSummary.Owner = new ModelState<YouTubeClient?>(owner);
                 if (playlistSummary.Author is not null) Attach(owner, playlistSummary.Author);
                 break;
             case PlaylistItem playlistItem:
+                playlistItem.Owner = new ModelState<YouTubeClient?>(owner);
                 if (playlistItem.Video is not null) Attach(owner, playlistItem.Video);
+                break;
+            case PlaylistView playlistView:
+                playlistView.Owner = new ModelState<YouTubeClient?>(owner);
+                break;
+            case PlaylistMembership playlistMembership:
+                playlistMembership.Owner = new ModelState<YouTubeClient?>(owner);
                 break;
             case VideoSearchResult videoSearch:
                 Attach(owner, videoSearch.Video);

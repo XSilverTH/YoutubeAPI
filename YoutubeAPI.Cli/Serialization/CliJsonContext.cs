@@ -40,6 +40,8 @@ namespace YoutubeAPI.Cli.Serialization;
         typeof(JsonStringEnumConverter<PostVoteStatus>),
         typeof(JsonStringEnumConverter<SearchKind>),
         typeof(JsonStringEnumConverter<PlaylistPrivacy>),
+        typeof(JsonStringEnumConverter<PlaylistKind>),
+        typeof(JsonStringEnumConverter<PlaylistMembershipStatus>),
         typeof(JsonStringEnumConverter<LiveBroadcastState>),
         typeof(JsonStringEnumConverter<CommentSort>),
         typeof(JsonStringEnumConverter<ChannelVideoSort>),
@@ -62,6 +64,12 @@ namespace YoutubeAPI.Cli.Serialization;
 [JsonSerializable(typeof(Playlist))]
 [JsonSerializable(typeof(PlaylistSummary))]
 [JsonSerializable(typeof(PlaylistItem))]
+[JsonSerializable(typeof(PlaylistView))]
+[JsonSerializable(typeof(PlaylistMembership))]
+[JsonSerializable(typeof(IReadOnlyList<PlaylistMembership>))]
+[JsonSerializable(typeof(List<PlaylistMembership>))]
+[JsonSerializable(typeof(AddedPlaylistItem))]
+[JsonSerializable(typeof(IReadOnlyList<AddedPlaylistItem>))]
 [JsonSerializable(typeof(TranscriptTrack))]
 [JsonSerializable(typeof(TranscriptCue))]
 [JsonSerializable(typeof(Transcript))]

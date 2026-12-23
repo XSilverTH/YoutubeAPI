@@ -31,4 +31,30 @@ public sealed class PlaylistIdTests
         Assert.Throws<FormatException>(() => PlaylistId.Parse(input));
     }
 
+    [Fact]
+    public void WellKnownAndFactoryPlaylistIdsProduceExpectedValuesAndFlags()
+    {
+        Assert.Equal("WL", PlaylistId.WatchLater.Value);
+        Assert.True(PlaylistId.WatchLater.IsWatchLater);
+        Assert.False(PlaylistId.WatchLater.IsLikedVideos);
+        Assert.False(PlaylistId.WatchLater.IsMix);
+
+        Assert.Equal("LL", PlaylistId.LikedVideos.Value);
+        Assert.True(PlaylistId.LikedVideos.IsLikedVideos);
+        Assert.False(PlaylistId.LikedVideos.IsWatchLater);
+
+        var channelId = new ChannelId("UC_x5XG1OV2P6uZZ5FSM9Ttw");
+        Assert.Equal("UU_x5XG1OV2P6uZZ5FSM9Ttw", PlaylistId.ForChannelUploads(channelId).Value);
+        Assert.Equal("UULF_x5XG1OV2P6uZZ5FSM9Ttw", PlaylistId.ForChannelVideos(channelId).Value);
+        Assert.Equal("UUSH_x5XG1OV2P6uZZ5FSM9Ttw", PlaylistId.ForChannelShorts(channelId).Value);
+        Assert.Equal("UULV_x5XG1OV2P6uZZ5FSM9Ttw", PlaylistId.ForChannelLiveStreams(channelId).Value);
+
+        var videoId = new VideoId("dQw4w9WgXcQ");
+        var mix = PlaylistId.ForVideoMix(videoId);
+        Assert.Equal("RDdQw4w9WgXcQ", mix.Value);
+        Assert.True(mix.IsMix);
+
+        Assert.Throws<ArgumentException>(() => PlaylistId.ForChannelUploads(default));
+        Assert.Throws<ArgumentException>(() => PlaylistId.ForVideoMix(default));
+    }
 }

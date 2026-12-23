@@ -135,6 +135,17 @@ public sealed record Video(
         Owner.RequireClient().Videos.RateAsync(Id, VideoRating.Dislike, cancellationToken);
     public Task ClearRatingAsync(CancellationToken cancellationToken = default) =>
         Owner.RequireClient().Videos.RateAsync(Id, VideoRating.None, cancellationToken);
+    public Task AddToPlaylistAsync(PlaylistId playlistId, CancellationToken cancellationToken = default) =>
+        Owner.RequireClient().Playlists.AddVideoAsync(playlistId, Id, cancellationToken);
+    public Task AddToPlaylistAsync(string playlistId, CancellationToken cancellationToken = default) =>
+        Owner.RequireClient().Playlists.AddVideoAsync(playlistId, Id, cancellationToken);
+    public Task AddToWatchLaterAsync(CancellationToken cancellationToken = default) =>
+        Owner.RequireClient().Playlists.AddToWatchLaterAsync(Id, cancellationToken);
+    public Task RemoveFromWatchLaterAsync(CancellationToken cancellationToken = default) =>
+        Owner.RequireClient().Playlists.RemoveFromWatchLaterAsync(Id, cancellationToken);
+    public Task<IReadOnlyList<YoutubeAPI.Models.Playlists.PlaylistMembership>> GetPlaylistMembershipsAsync(
+        CancellationToken cancellationToken = default) =>
+        Owner.RequireClient().Playlists.GetMembershipsAsync(Id, cancellationToken);
 }
 
 /// <summary>Represents a structured attribute card such as a game or music track in a video description.</summary>

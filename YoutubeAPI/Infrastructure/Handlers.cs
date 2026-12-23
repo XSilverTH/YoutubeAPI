@@ -102,6 +102,9 @@ internal interface IYouTubePlaylistsHandler
     Task<Page<PlaylistItem, PlaylistItemsContinuation>> GetItemsPageAsync(PlaylistId playlistId,
         CancellationToken cancellationToken);
 
+    Task<Page<PlaylistItem, PlaylistItemsContinuation>> GetItemsPageAsync(PlaylistView view,
+        CancellationToken cancellationToken);
+
     Task<Page<PlaylistItem, PlaylistItemsContinuation>> GetItemsPageAsync(PlaylistItemsContinuation continuation,
         CancellationToken cancellationToken);
 
@@ -111,9 +114,24 @@ internal interface IYouTubePlaylistsHandler
         CancellationToken cancellationToken);
 
     Task<PlaylistId> CreateAsync(CreatePlaylistRequest request, CancellationToken cancellationToken);
+    Task UpdateAsync(PlaylistId playlistId, UpdatePlaylistRequest request, CancellationToken cancellationToken);
     Task DeleteAsync(PlaylistId playlistId, CancellationToken cancellationToken);
     Task AddVideoAsync(PlaylistId playlistId, VideoId videoId, CancellationToken cancellationToken);
+    Task<IReadOnlyList<AddedPlaylistItem>> AddVideosAsync(PlaylistId playlistId, IReadOnlyList<VideoId> videoIds, bool allowDuplicates, CancellationToken cancellationToken);
+    Task AddPlaylistAsync(PlaylistId playlistId, PlaylistId sourcePlaylistId, CancellationToken cancellationToken);
     Task RemoveItemAsync(PlaylistId playlistId, PlaylistItemId itemId, CancellationToken cancellationToken);
+    Task RemoveItemsAsync(PlaylistId playlistId, IReadOnlyList<PlaylistItemId> itemIds, CancellationToken cancellationToken);
+    Task RemoveVideoAsync(PlaylistId playlistId, VideoId videoId, CancellationToken cancellationToken);
+    Task RemoveVideosAsync(PlaylistId playlistId, IReadOnlyList<VideoId> videoIds, CancellationToken cancellationToken);
+    Task MoveItemBeforeAsync(PlaylistId playlistId, PlaylistItemId itemId, PlaylistItemId beforeItemId, CancellationToken cancellationToken);
+    Task MoveItemAfterAsync(PlaylistId playlistId, PlaylistItemId itemId, PlaylistItemId afterItemId, CancellationToken cancellationToken);
+    Task MoveItemToTopAsync(PlaylistId playlistId, PlaylistItemId itemId, CancellationToken cancellationToken);
+    Task MoveItemToBottomAsync(PlaylistId playlistId, PlaylistItemId itemId, CancellationToken cancellationToken);
+    Task MoveItemAsync(PlaylistId playlistId, PlaylistItemId itemId, int targetPosition, CancellationToken cancellationToken);
+    Task<IReadOnlyList<AddedPlaylistItem>> EditAsync(PlaylistId playlistId, IReadOnlyList<PlaylistEditOperation> operations, CancellationToken cancellationToken);
+    Task SaveAsync(PlaylistId playlistId, CancellationToken cancellationToken);
+    Task UnsaveAsync(PlaylistId playlistId, CancellationToken cancellationToken);
+    Task<IReadOnlyList<PlaylistMembership>> GetMembershipsAsync(IReadOnlyList<VideoId> videoIds, CancellationToken cancellationToken);
 }
 
 internal interface IYouTubeCommentsHandler

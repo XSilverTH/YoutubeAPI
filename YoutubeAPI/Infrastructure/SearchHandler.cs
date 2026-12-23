@@ -321,27 +321,45 @@ internal sealed class SearchHandler(InnerTubeSession session) : IYouTubeSearchHa
         var thumbnails = pr.GetThumbnails();
         var countText = pr.GetText("itemCount");
         if (string.IsNullOrEmpty(countText)) countText = pr.GetText("videoCount");
+        if (string.IsNullOrEmpty(countText)) countText = pr.GetText("videoCountText");
+        if (string.IsNullOrEmpty(countText)) countText = pr.GetText("videoCountShortText");
         var itemCount = (int?)InnerTubeElement.ParseCount(countText);
 
         ChannelSummary? author = null;
-        if (!pr.TryGetProperty("longBylineText", out var lbt))
-            return new PlaylistSummary(
-                playlistId,
-                title,
-                new Uri($"https://www.youtube.com/playlist?list={playlistId}"),
-                author,
-                itemCount,
-                thumbnails);
-        var authorName = lbt.GetText();
-        if (!string.IsNullOrEmpty(authorName))
-            author = new ChannelSummary(
-                new ChannelId("UC0000000000000000000000"),
-                authorName,
-                null,
-                new Uri("https://www.youtube.com"),
-                [],
-                false,
-                null);
+        JsonElement byline = default;
+        if (pr.TryGetProperty("longBylineText", out var lbt))
+            byline = lbt;
+        else if (pr.TryGetProperty("shortBylineText", out var sbt))
+            byline = sbt;
+
+        if (byline.ValueKind != JsonValueKind.Undefined)
+        {
+            var authorName = byline.GetText();
+            if (!string.IsNullOrWhiteSpace(authorName))
+            {
+                var authorChannelIdStr = ExtractChannelId(byline);
+                var hasChannelId = ChannelId.TryParse(authorChannelIdStr, out var authorChannelId);
+                var channelId = hasChannelId ? authorChannelId : new ChannelId("UC0000000000000000000000");
+                var handle = ExtractHandleFromElement(byline);
+                var url = hasChannelId
+                    ? new Uri($"https://www.youtube.com/channel/{channelId}")
+                    : new Uri("https://www.youtube.com");
+
+                author = new ChannelSummary(
+                    channelId,
+                    authorName,
+                    handle,
+                    url,
+                    [],
+                    pr.IsVerified(),
+                    null);
+            }
+        }
+
+        var privacy = ParseSummaryPrivacy(pr.GetText("privacy"));
+        var publishedText = pr.GetText("publishedTimeText");
+        var lastUpdatedText = string.IsNullOrWhiteSpace(publishedText) ? null : publishedText;
+        var kind = PlaylistsHandler.InferPlaylistKind(playlistId, countText, pr);
 
         return new PlaylistSummary(
             playlistId,
@@ -349,7 +367,12 @@ internal sealed class SearchHandler(InnerTubeSession session) : IYouTubeSearchHa
             new Uri($"https://www.youtube.com/playlist?list={playlistId}"),
             author,
             itemCount,
-            thumbnails);
+            thumbnails)
+        {
+            Kind = kind,
+            Privacy = privacy,
+            LastUpdatedText = lastUpdatedText
+        };
     }
 
     public static SearchResult? ParseLockupViewModel(JsonElement lockup)
@@ -429,16 +452,232 @@ internal sealed class SearchHandler(InnerTubeSession session) : IYouTubeSearchHa
             };
         }
 
-        if (!contentType.Contains("PLAYLIST", StringComparison.OrdinalIgnoreCase) || string.IsNullOrEmpty(contentId) ||
-            !PlaylistId.TryParse(contentId, out var playlistId)) return null;
+        if (!contentType.Contains("PLAYLIST", StringComparison.OrdinalIgnoreCase) &&
+            !contentType.Contains("PODCAST", StringComparison.OrdinalIgnoreCase) &&
+            !contentType.Contains("COURSE", StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        if (string.IsNullOrEmpty(contentId) || !PlaylistId.TryParse(contentId, out var playlistId))
+            return null;
+
+        var (author, itemCount, kind, privacy, lastUpdatedText) = ParseLockupPlaylistMetadata(lockup, metadata, playlistId, contentType);
         var playlist = new PlaylistSummary(
             playlistId,
             title,
             new Uri($"https://www.youtube.com/playlist?list={playlistId}"),
-            null,
-            null,
-            thumbnails);
+            author,
+            itemCount,
+            thumbnails)
+        {
+            Kind = kind,
+            Privacy = privacy,
+            LastUpdatedText = lastUpdatedText
+        };
         return new PlaylistSearchResult(playlist);
+    }
+
+    private static (ChannelSummary? Author, int? ItemCount, PlaylistKind Kind, PlaylistPrivacy? Privacy, string? LastUpdatedText)
+        ParseLockupPlaylistMetadata(JsonElement lockup, JsonElement metadata, PlaylistId playlistId, string contentType)
+    {
+        int? itemCount = null;
+        string? badgeText = null;
+
+        // Extract item count and badge text from collectionThumbnailViewModel overlays (e.g. "16 lessons", "452 episodes", "25 videos")
+        var contentImage = lockup.GetPropertyOrDefault("contentImage");
+        var thumbVm = contentImage.GetPropertyOrDefault("collectionThumbnailViewModel")
+            .GetPropertyOrDefault("primaryThumbnail")
+            .GetPropertyOrDefault("thumbnailViewModel");
+        if (thumbVm.ValueKind != JsonValueKind.Object)
+            thumbVm = contentImage.GetPropertyOrDefault("thumbnailViewModel");
+
+        if (thumbVm.ValueKind == JsonValueKind.Object &&
+            thumbVm.TryGetProperty("overlays", out var overlays) &&
+            overlays.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var overlay in overlays.EnumerateArray())
+            {
+                var badges = overlay.GetPropertyOrDefault("thumbnailOverlayBadgeViewModel").GetPropertyOrDefault("thumbnailBadges");
+                if (badges.ValueKind != JsonValueKind.Array)
+                    badges = overlay.GetPropertyOrDefault("thumbnailBottomOverlayViewModel").GetPropertyOrDefault("badges");
+                if (badges.ValueKind != JsonValueKind.Array)
+                    continue;
+
+                foreach (var badge in badges.EnumerateArray())
+                {
+                    var text = badge.GetPropertyOrDefault("thumbnailBadgeViewModel").GetText("text");
+                    if (string.IsNullOrWhiteSpace(text))
+                        continue;
+
+                    badgeText ??= text;
+                    if (itemCount is null &&
+                        (text.Contains("video", StringComparison.OrdinalIgnoreCase) ||
+                         text.Contains("episode", StringComparison.OrdinalIgnoreCase) ||
+                         text.Contains("lesson", StringComparison.OrdinalIgnoreCase) ||
+                         text.Contains("track", StringComparison.OrdinalIgnoreCase) ||
+                         text.Contains("song", StringComparison.OrdinalIgnoreCase) ||
+                         text.Contains("item", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        itemCount = (int?)InnerTubeElement.ParseCount(text);
+                    }
+                }
+            }
+        }
+
+        ChannelSummary? author = null;
+        PlaylistPrivacy? privacy = null;
+        string? lastUpdatedText = null;
+        var metadataTokens = new List<string>();
+        if (!string.IsNullOrWhiteSpace(badgeText))
+            metadataTokens.Add(badgeText);
+        if (!string.IsNullOrWhiteSpace(contentType))
+            metadataTokens.Add(contentType);
+
+        var contentMetadata = metadata.GetPropertyOrDefault("metadata").GetPropertyOrDefault("contentMetadataViewModel");
+        var rows = contentMetadata.ValueKind == JsonValueKind.Object &&
+                   contentMetadata.TryGetProperty("metadataRows", out var nestedRows)
+            ? nestedRows
+            : metadata.TryGetProperty("metadataRows", out var directRows)
+                ? directRows
+                : default;
+
+        if (rows.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var row in rows.EnumerateArray())
+            {
+                if (!row.TryGetProperty("metadataParts", out var parts) || parts.ValueKind != JsonValueKind.Array)
+                    continue;
+
+                foreach (var part in parts.EnumerateArray())
+                {
+                    var text = part.GetPropertyOrDefault("text").GetText();
+                    if (string.IsNullOrWhiteSpace(text))
+                        text = part.GetText();
+                    if (string.IsNullOrWhiteSpace(text))
+                        continue;
+
+                    metadataTokens.Add(text);
+
+                    var parsedPrivacy = ParseSummaryPrivacy(text);
+                    if (parsedPrivacy.HasValue)
+                    {
+                        privacy ??= parsedPrivacy;
+                        continue;
+                    }
+
+                    if (text.StartsWith("Updated", StringComparison.OrdinalIgnoreCase) ||
+                        text.StartsWith("Last updated", StringComparison.OrdinalIgnoreCase))
+                    {
+                        lastUpdatedText ??= text;
+                        continue;
+                    }
+
+                    if (itemCount is null &&
+                        (text.Contains("video", StringComparison.OrdinalIgnoreCase) ||
+                         text.Contains("episode", StringComparison.OrdinalIgnoreCase) ||
+                         text.Contains("lesson", StringComparison.OrdinalIgnoreCase) ||
+                         text.Contains("track", StringComparison.OrdinalIgnoreCase) ||
+                         text.Contains("song", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        itemCount = (int?)InnerTubeElement.ParseCount(text);
+                        continue;
+                    }
+
+                    if (author is null && !IsGenericPlaylistMetaLabel(text))
+                    {
+                        var browseId = part.FindBrowseId();
+                        var hasId = ChannelId.TryParse(browseId, out var chId);
+                        var handle = ExtractHandleFromElement(part);
+                        if (hasId || !text.StartsWith("View full", StringComparison.OrdinalIgnoreCase))
+                        {
+                            var finalChId = hasId ? chId : new ChannelId("UC0000000000000000000000");
+                            var url = hasId
+                                ? new Uri($"https://www.youtube.com/channel/{finalChId}")
+                                : new Uri("https://www.youtube.com");
+                            author = new ChannelSummary(
+                                finalChId,
+                                text,
+                                handle,
+                                url,
+                                [],
+                                part.IsVerified(),
+                                null);
+                        }
+                    }
+                }
+            }
+        }
+
+        var kind = PlaylistsHandler.InferPlaylistKind(playlistId, string.Join(' ', metadataTokens), lockup);
+        return (author, itemCount, kind, privacy, lastUpdatedText);
+    }
+
+    private static bool IsGenericPlaylistMetaLabel(string text) =>
+        text.Equals("Playlist", StringComparison.OrdinalIgnoreCase) ||
+        text.Equals("Course", StringComparison.OrdinalIgnoreCase) ||
+        text.Equals("Podcast", StringComparison.OrdinalIgnoreCase) ||
+        text.Equals("Album", StringComparison.OrdinalIgnoreCase) ||
+        text.Equals("Mix", StringComparison.OrdinalIgnoreCase) ||
+        text.StartsWith("View full", StringComparison.OrdinalIgnoreCase);
+
+    internal static PlaylistPrivacy? ParseSummaryPrivacy(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+            return null;
+
+        var trimmed = text.Trim();
+        if (trimmed.Equals("PUBLIC", StringComparison.OrdinalIgnoreCase))
+            return PlaylistPrivacy.Public;
+        if (trimmed.Equals("UNLISTED", StringComparison.OrdinalIgnoreCase))
+            return PlaylistPrivacy.Unlisted;
+        if (trimmed.Equals("PRIVATE", StringComparison.OrdinalIgnoreCase))
+            return PlaylistPrivacy.Private;
+        return null;
+    }
+
+    internal static string? ExtractHandleFromElement(JsonElement node, int depth = 0)
+    {
+        if (depth > 8)
+            return null;
+
+        if (node.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in node.EnumerateArray())
+            {
+                var found = ExtractHandleFromElement(item, depth + 1);
+                if (!string.IsNullOrWhiteSpace(found))
+                    return found;
+            }
+            return null;
+        }
+
+        if (node.ValueKind != JsonValueKind.Object)
+            return null;
+
+        if (node.TryGetProperty("browseEndpoint", out var be) &&
+            be.TryGetProperty("canonicalBaseUrl", out var cbu) &&
+            cbu.ValueKind == JsonValueKind.String)
+        {
+            var raw = cbu.GetString()?.Trim();
+            if (!string.IsNullOrEmpty(raw))
+            {
+                if (raw.StartsWith("/@", StringComparison.Ordinal))
+                    return raw[1..];
+                if (raw.StartsWith('@'))
+                    return raw;
+            }
+        }
+
+        foreach (var prop in new[] { "runs", "text", "commandRuns", "onTap", "innertubeCommand", "navigationEndpoint", "endpoint", "rendererContext", "commandContext" })
+        {
+            if (node.TryGetProperty(prop, out var child))
+            {
+                var found = ExtractHandleFromElement(child, depth + 1);
+                if (!string.IsNullOrWhiteSpace(found))
+                    return found;
+            }
+        }
+
+        return null;
     }
 
     private static ChannelSummary ParseLockupChannel(JsonElement metadata)

@@ -349,17 +349,65 @@ With an authenticated client, you can also react (`post.LikeAsync()`, `post.Unli
 
 In the CLI, use `ytapi channel posts <channel>`, `ytapi post info <post>`, `ytapi post comments <post>`, `ytapi post comment <post> <text>`, `ytapi post like|unlike|dislike|undislike <post>`, `ytapi post vote <post> <1-based-choice>`, `ytapi post unvote <post>`, and `ytapi post answer <post> <1-based-choice>`.
 
-`Playlists.GetAsync` fetches playlist metadata. `Playlists.GetItemsAsync` enumerates playlist occurrences, including unavailable entries. An item is an occurrence, not just a video; its nullable `PlaylistItem.Id` identifies that occurrence for removal:
+## Playlists
+
+`Playlists` supports standard playlists, podcasts, courses, albums, channel upload playlists, auto-generated Mixes, and personal built-in playlists (Watch Later and Liked Videos) without exposing YouTube's internal routing, prefixes, or action tokens:
 
 ```csharp
-await foreach (var item in yt.Playlists.GetItemsAsync(playlistId, cancellationToken))
-{
-    if (item.Id is { } itemId)
-        await yt.Playlists.RemoveItemAsync(playlistId, itemId, cancellationToken);
-}
+using YoutubeAPI;
+using YoutubeAPI.Models.Enums;
+using YoutubeAPI.Models.ValueTypes;
+
+using var yt = new YouTubeClient();
+
+// Fetch rich playlist metadata (including kind, views, author handle, last-updated text, and sort/filter views)
+var playlist = await yt.Playlists.GetAsync("https://www.youtube.com/playlist?list=PLrAXtmErZgOdP_8GztsuKi9nrraNbKKp4");
+Console.WriteLine($"{playlist.Title} ({playlist.Kind}, {playlist.ItemCount} items)");
+
+// Switch to any sort or filter view YouTube exposes for this playlist (e.g., "Latest", "Oldest", "Popular", "Videos", "Shorts")
+var latest = playlist.Views.FirstOrDefault(v => v.Title == "Latest");
+var stream = latest is not null ? latest.GetItemsAsync() : playlist.GetItemsAsync();
+await foreach (var item in stream)
+    Console.WriteLine($"#{item.Position} {item.DisplayTitle}");
+
+// Mixes and channel-derived playlists work through typed PlaylistId helpers
+var mixId = PlaylistId.ForVideoMix(VideoId.Parse("dQw4w9WgXcQ"));
+var mix = await yt.Playlists.GetAsync(mixId);
+var uploadsId = PlaylistId.ForChannelUploads(ChannelId.Parse("UC_x5XG1OV2P6uZZ5FSM9Ttw"));
 ```
 
-`Playlists.CreateAsync` can take `initialVideos` as `IEnumerable<VideoId>`; playlist creation and mutations require authenticated permissions.
+With an authenticated client, you can create (optionally seeding videos or copying a `SourcePlaylist`), edit metadata, add/remove items by occurrence ID or video ID, reorder items (by neighbor, top, bottom, or 1-based position), batch multiple edits in one request, save/unsave other users' playlists, inspect Watch Later and Liked Videos, and check which of your playlists already contain a video:
+
+```csharp
+// Create, update, add/remove, reorder, and delete
+var id = await yt.Playlists.CreateAsync("Favorites", PlaylistPrivacy.Unlisted, "Curated picks");
+await yt.Playlists.UpdateAsync(id, title: "Top Favorites", privacy: PlaylistPrivacy.Private);
+var added = await yt.Playlists.AddVideosAsync(id, ["dQw4w9WgXcQ", "M7lc1UVf-VE"], allowDuplicates: false);
+await yt.Playlists.AddPlaylistAsync(id, "PLZHQObOWTQDPD3MizzM2xVFitgF8hE_ab");
+
+// Bound fluent actions on PlaylistItem (no need to juggle playlist IDs or occurrence IDs manually)
+await foreach (var item in yt.Playlists.GetItemsAsync(id))
+{
+    if (!item.IsAvailable)
+        await item.RemoveAsync();
+}
+if (added.LastOrDefault()?.ItemId is { } lastItemId)
+    await yt.Playlists.MoveItemToTopAsync(id, lastItemId);
+
+// Combine multiple mutations into a single atomic request
+await yt.Playlists.EditAsync(id, edit => edit
+    .SetDescription("Updated in one call")
+    .RemoveVideo("dQw4w9WgXcQ"));
+
+// Watch Later, Liked Videos, saving playlists, and membership lookup
+await yt.Playlists.AddToWatchLaterAsync("dQw4w9WgXcQ");
+await yt.Playlists.RemoveFromWatchLaterAsync("dQw4w9WgXcQ");
+var memberships = await yt.Playlists.GetMembershipsAsync("dQw4w9WgXcQ");
+await yt.Playlists.SaveAsync("PLZHQObOWTQDPD3MizzM2xVFitgF8hE_ab");
+await yt.Playlists.UnsaveAsync("PLZHQObOWTQDPD3MizzM2xVFitgF8hE_ab");
+```
+
+In the CLI, use `ytapi playlist info`, `items [--view <name>]`, `mine`, `watch-later items|add|remove`, `liked`, `create [--from-playlist ...]`, `edit`, `add [--no-duplicates]`, `add-playlist`, `remove`, `remove-video`, `move (--before|--after|--top|--bottom|--position)`, `save`, `unsave`, `memberships`, and `delete`. Playlist arguments also accept `watch-later` and `liked` aliases.
 
 ## Video cards and end screens
 
