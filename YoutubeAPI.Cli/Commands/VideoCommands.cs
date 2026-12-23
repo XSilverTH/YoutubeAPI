@@ -26,6 +26,7 @@ internal static class VideoCommands
         video.Subcommands.Add(StoryboardCommands.Build(defs));
         video.Subcommands.Add(BuildProgress(defs));
         video.Subcommands.Add(BuildInteractive(defs));
+        video.Subcommands.Add(VideoSuggestionsCommands.Build(defs));
         video.Subcommands.Add(BuildReplayHeatmap(defs));
         video.Subcommands.Add(BuildTranscripts(defs));
         video.Subcommands.Add(BuildTranscript(defs));

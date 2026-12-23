@@ -16,6 +16,12 @@ namespace YoutubeAPI.Infrastructure;
 internal interface IYouTubeVideosHandler
 {
     Task<Video> GetAsync(VideoId videoId, CancellationToken cancellationToken);
+    Task<VideoSuggestions> GetSuggestionsAsync(VideoId videoId, CancellationToken cancellationToken);
+    Task<AutoplaySuggestion?> GetAutoplayAsync(VideoId videoId, CancellationToken cancellationToken);
+    Task<PostVideoSuggestions?> GetAfterVideoSuggestionsAsync(VideoId videoId, CancellationToken cancellationToken);
+    Task<Page<VideoSuggestionItem, RelatedSuggestionsContinuation>> GetRelatedPageAsync(VideoId videoId, CancellationToken cancellationToken);
+    Task<Page<VideoSuggestionItem, RelatedSuggestionsContinuation>> GetRelatedPageAsync(RelatedSuggestionFilter filter, CancellationToken cancellationToken);
+    Task<Page<VideoSuggestionItem, RelatedSuggestionsContinuation>> GetRelatedPageAsync(RelatedSuggestionsContinuation continuation, CancellationToken cancellationToken);
     Task<VideoReplayHeatmap?> GetReplayHeatmapAsync(VideoId videoId, CancellationToken cancellationToken);
     Task<StreamManifest> GetStreamManifestAsync(VideoId videoId, bool enableExperimentalFastStartup, CancellationToken cancellationToken);
     Task<StoryboardManifest> GetStoryboardManifestAsync(VideoId videoId, CancellationToken cancellationToken);

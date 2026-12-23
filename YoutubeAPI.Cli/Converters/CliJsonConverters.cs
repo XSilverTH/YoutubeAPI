@@ -159,3 +159,18 @@ public sealed class CommentRepliesContinuationJsonConverter : JsonConverter<Comm
         writer.WriteStringValue(value.Export());
     }
 }
+
+public sealed class RelatedSuggestionsContinuationJsonConverter : JsonConverter<RelatedSuggestionsContinuation>
+{
+    public override RelatedSuggestionsContinuation? Read(ref Utf8JsonReader reader, Type typeToConvert,
+        JsonSerializerOptions options)
+    {
+        var s = reader.GetString();
+        return s is not null ? RelatedSuggestionsContinuation.Import(s) : null;
+    }
+
+    public override void Write(Utf8JsonWriter writer, RelatedSuggestionsContinuation value, JsonSerializerOptions options)
+    {
+        writer.WriteStringValue(value.Export());
+    }
+}

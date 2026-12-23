@@ -409,6 +409,75 @@ await yt.Playlists.UnsaveAsync("PLZHQObOWTQDPD3MizzM2xVFitgF8hE_ab");
 
 In the CLI, use `ytapi playlist info`, `items [--view <name>]`, `mine`, `watch-later items|add|remove`, `liked`, `create [--from-playlist ...]`, `edit`, `add [--no-duplicates]`, `add-playlist`, `remove`, `remove-video`, `move (--before|--after|--top|--bottom|--position)`, `save`, `unsave`, `memberships`, and `delete`. Playlist arguments also accept `watch-later` and `liked` aliases.
 
+## Video suggestions (autoplay, end screen, cards, after-video, and sidebar)
+
+`Videos.GetSuggestionsAsync` (or `video.GetSuggestionsAsync()` on an already-fetched `Video`) returns every suggestion surface on a YouTube video in one cohesive `VideoSuggestions` model—without exposing YouTube's internal endpoints or renderer structure:
+
+- `Autoplay`: the "Up next" autoplay candidate (`Video`, `Countdown`, `FullscreenCountdown`, optional `PlaylistId`, and `GetVideoAsync()` / `GetNextSuggestionsAsync()`).
+- `EndScreen`: creator-placed timed end-screen overlays shown near the end of playback (`VideoEndScreen`).
+- `Cards`: creator-placed information cards shown in the top-right corner during playback (`VideoCards`).
+- `FeaturedPromotions`: creator-configured in-video featured video, playlist, or channel watermark overlays (`IReadOnlyList<FeaturedPromotion>`).
+- `AfterVideo`: the grid of videos and playlists shown inside the player after playback finishes (`PostVideoSuggestions`).
+- `Sidebar`: related videos, Shorts, playlists, and Mixes from the sidebar, with optional topic/category `Filters` and continuation paging (`SidebarSuggestions`).
+- `LinkedVideo`: a creator-linked related video attached to a YouTube Short (`RelatedVideoLink?`).
+
+```csharp
+using YoutubeAPI;
+using YoutubeAPI.Models.Videos;
+
+using var yt = new YouTubeClient();
+var suggestions = await yt.Videos.GetSuggestionsAsync("be4JB2Xe0Vc");
+
+// Autoplay ("Up next") candidate
+if (suggestions.Autoplay is { } upNext)
+    Console.WriteLine($"Autoplay ({upNext.Countdown?.TotalSeconds}s): {upNext.Video.Title}");
+
+// Check every timed creator suggestion active at a playback timestamp
+var active = suggestions.GetActiveAt(TimeSpan.FromSeconds(150));
+if (active.HasAny)
+    Console.WriteLine($"{active.ActiveCards.Count} cards, {active.EndScreenElements.Count} end-screen elements");
+
+// Post-playback suggestions wall
+if (suggestions.AfterVideo is { } afterVideo)
+{
+    foreach (var rec in afterVideo.Videos)
+        Console.WriteLine($"After video: {rec.Title}");
+}
+
+// Stream sidebar suggestions across pages, or filter by a topic/category chip
+await foreach (var item in suggestions.GetSidebarAsync())
+{
+    switch (item)
+    {
+        case SuggestedVideo v:
+            Console.WriteLine($"Sidebar video: {v.Video.Title}");
+            break;
+        case SuggestedPlaylist p:
+            Console.WriteLine($"Sidebar playlist: {p.Playlist.Title}");
+            break;
+    }
+}
+
+if (suggestions.Sidebar.Filters.FirstOrDefault(f => !f.IsSelected) is { } filter)
+{
+    await foreach (var item in filter.GetItemsAsync())
+        Console.WriteLine($"[{filter.Title}] {item}");
+}
+```
+
+When you already fetched a `Video` via `Videos.GetAsync`, calling `await video.GetSuggestionsAsync()`, `video.GetAutoplayAsync()`, `video.GetAfterVideoSuggestionsAsync()`, or `video.GetRelatedAsync()` reuses the already-fetched watch data with no extra network call. Standalone `Videos.GetAutoplayAsync`, `Videos.GetAfterVideoSuggestionsAsync`, `Videos.GetRelatedPageAsync`, and `Videos.GetRelatedAsync` are also available when you only need one surface.
+
+In the CLI:
+
+```sh
+ytapi video suggestions be4JB2Xe0Vc --text
+ytapi video suggestions be4JB2Xe0Vc --at 16:45 --text
+ytapi video suggestions autoplay be4JB2Xe0Vc --text
+ytapi video suggestions after-video be4JB2Xe0Vc --text
+ytapi video suggestions sidebar be4JB2Xe0Vc --pages 2 --text
+ytapi video suggestions sidebar be4JB2Xe0Vc --filter "Related" --json
+```
+
 ## Video cards and end screens
 
 `Videos.GetAsync` includes information cards and end screens in `video.Interactivity` when YouTube returns them. It uses the same player and watch metadata requests as before. A missing collection means no metadata was returned for that feature, not necessarily that the video has none. Some cards are listed without timing or a teaser, and an end screen video ID alone does not tell you whether the creator chose it or YouTube did.

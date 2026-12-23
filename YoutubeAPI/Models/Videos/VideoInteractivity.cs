@@ -172,7 +172,15 @@ public sealed record ExternalLinkDestination(Uri TargetUrl, bool? OpensInNewWind
 public enum VideoRecommendationKind { BestForViewer, MostRecentUpload }
 
 /// <summary>A dynamic end screen recommendation, with a selected video only if YouTube returned one.</summary>
-public sealed record RecommendedVideoDestination(VideoRecommendationKind Selection, VideoId? SelectedVideoId = null) : InteractiveDestination;
+public sealed record RecommendedVideoDestination(VideoRecommendationKind Selection, VideoId? SelectedVideoId = null) : InteractiveDestination
+{
+    /// <summary>Loads the dynamically selected video using the client that fetched the source video.</summary>
+    /// <exception cref="InvalidOperationException">Thrown when YouTube did not supply a selected video ID or this instance is detached.</exception>
+    public Task<Video> GetVideoAsync(CancellationToken cancellationToken = default) =>
+        SelectedVideoId is { } id
+            ? Owner.RequireClient().Videos.GetAsync(id, cancellationToken)
+            : throw new InvalidOperationException("No selected video ID was supplied for this dynamic end screen recommendation.");
+}
 
 /// <summary>Opens the source video's corrections panel; this is not a link to another video.</summary>
 public sealed record VideoCorrectionsDestination : InteractiveDestination;

@@ -45,6 +45,51 @@ internal static class ModelBinding
                 if (video.Interactivity.EndScreen is { } screen)
                     foreach (var element in screen.Elements)
                         if (element.Destination is { } destination) destination.Owner = new(owner);
+                if (video.CachedSuggestions.Value is { } cachedSuggestions)
+                    Attach(owner, cachedSuggestions);
+                break;
+            case VideoSuggestions suggestions:
+                if (suggestions.Autoplay is { } autoplay)
+                    Attach(owner, autoplay);
+                if (suggestions.Cards is { } suggestionCards)
+                    foreach (var card in suggestionCards.Items)
+                        if (card.Destination is { } destination) destination.Owner = new(owner);
+                if (suggestions.EndScreen is { } suggestionScreen)
+                    foreach (var element in suggestionScreen.Elements)
+                        if (element.Destination is { } destination) destination.Owner = new(owner);
+                foreach (var promo in suggestions.FeaturedPromotions)
+                    if (promo.Destination is { } destination) destination.Owner = new(owner);
+                if (suggestions.AfterVideo is { } afterVideo)
+                    Attach(owner, afterVideo);
+                Attach(owner, suggestions.Sidebar);
+                if (suggestions.LinkedVideo is { } linkedVideo)
+                    linkedVideo.Owner = new ModelState<YouTubeClient?>(owner);
+                break;
+            case AutoplaySuggestion autoplaySuggestion:
+                Attach(owner, autoplaySuggestion.Video);
+                break;
+            case PostVideoSuggestions postVideoSuggestions:
+                foreach (var suggestionItem in postVideoSuggestions.Items)
+                    Attach(owner, suggestionItem);
+                break;
+            case SidebarSuggestions sidebarSuggestions:
+                sidebarSuggestions.Owner = new ModelState<YouTubeClient?>(owner);
+                foreach (var suggestionItem in sidebarSuggestions.Items)
+                    Attach(owner, suggestionItem);
+                foreach (var filter in sidebarSuggestions.Filters)
+                    filter.Owner = new ModelState<YouTubeClient?>(owner);
+                break;
+            case RelatedSuggestionFilter relatedFilter:
+                relatedFilter.Owner = new ModelState<YouTubeClient?>(owner);
+                break;
+            case SuggestedVideo suggestedVideo:
+                Attach(owner, suggestedVideo.Video);
+                break;
+            case SuggestedPlaylist suggestedPlaylist:
+                Attach(owner, suggestedPlaylist.Playlist);
+                break;
+            case RelatedVideoLink relatedVideoLink:
+                relatedVideoLink.Owner = new ModelState<YouTubeClient?>(owner);
                 break;
             case VideoSummary summary:
                 summary.Owner = new ModelState<YouTubeClient?>(owner);

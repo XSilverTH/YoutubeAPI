@@ -7,6 +7,7 @@ using System.Xml.Linq;
 using YoutubeAPI.Exceptions;
 using YoutubeAPI.Models.Channels;
 using YoutubeAPI.Models.Common;
+using YoutubeAPI.Models.Continuations;
 using YoutubeAPI.Models.Enums;
 using YoutubeAPI.Models.Live;
 using YoutubeAPI.Models.Streams;
@@ -154,6 +155,21 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
                 playerData?.IsFamilySafe,
                 playerData?.IsUnlisted);
 
+            var interactivity = VideoInteractivityParser.Merge(playerData?.Interactivity, nextData?.Interactivity);
+            VideoSuggestions? cachedSuggestions = nextData is not null
+                ? new VideoSuggestions
+                {
+                    VideoId = videoId,
+                    Autoplay = nextData.Autoplay,
+                    EndScreen = interactivity.EndScreen,
+                    Cards = interactivity.Cards,
+                    FeaturedPromotions = playerData?.FeaturedPromotions ?? [],
+                    AfterVideo = nextData.AfterVideo,
+                    Sidebar = nextData.Sidebar,
+                    LinkedVideo = nextData.LinkedVideo
+                }
+                : null;
+
             var video = new Video(
                 videoId,
                 title,
@@ -174,12 +190,13 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
                 PlaybackProgress = nextData?.PlaybackProgress,
                 StructuredMetadata = structuredMetadata,
                 Chapters = nextData?.Chapters ?? [],
-                Interactivity = VideoInteractivityParser.Merge(playerData?.Interactivity, nextData?.Interactivity),
+                Interactivity = interactivity,
                 LiveDetails = liveDetails,
                 ReplayHeatmap = nextData?.ReplayHeatmap,
                 HypeBadge = nextData?.HypeBadge,
                 HasReplayHeatmapResult = new(nextData is not null),
-                Tracking = new(playerData?.PlaybackTracking)
+                Tracking = new(playerData?.PlaybackTracking),
+                CachedSuggestions = new(cachedSuggestions)
             };
 
             return ModelBinding.Attach(session.Owner, video);
@@ -197,6 +214,256 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
             throw new YouTubeRequestException(
                 $"Failed to load video '{videoId}': {InnerTubeSession.Sanitize(ex.Message)}", "video.get", null, ex);
         }
+    }
+
+    public async Task<VideoSuggestions> GetSuggestionsAsync(VideoId videoId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var playerTask = FetchPlayerDocAsync(videoId, cancellationToken);
+            var nextTask = session.GetCachedVideoNextDocumentAsync(videoId, cancellationToken);
+
+            JsonDocument? playerDoc = null;
+            JsonDocument? nextDoc = null;
+            try
+            {
+                await Task.WhenAll((Task)playerTask, nextTask).ConfigureAwait(false);
+                playerDoc = await playerTask.ConfigureAwait(false);
+                nextDoc = await nextTask.ConfigureAwait(false);
+
+                ValidateNextRoot(nextDoc.RootElement, videoId);
+
+                var suggestions = VideoSuggestionsParser.Parse(
+                    videoId,
+                    playerDoc?.RootElement,
+                    nextDoc.RootElement);
+
+                var hasSuggestions = suggestions.Autoplay is not null ||
+                                     suggestions.EndScreen is not null ||
+                                     suggestions.Cards is not null ||
+                                     suggestions.FeaturedPromotions.Count > 0 ||
+                                     suggestions.AfterVideo is not null ||
+                                     suggestions.Sidebar.Items.Count > 0 ||
+                                     suggestions.LinkedVideo is not null;
+
+                if (!hasSuggestions && playerDoc is not null)
+                {
+                    var playability = playerDoc.RootElement.GetPropertyOrDefault("playabilityStatus");
+                    var status = playability.GetPropertyOrDefault("status").ValueKind == JsonValueKind.String
+                        ? playability.GetPropertyOrDefault("status").GetString()
+                        : null;
+                    if (!string.IsNullOrEmpty(status) && !string.Equals(status, "OK", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var reason = playability.GetText("reason");
+                        if (string.Equals(status, "LOGIN_REQUIRED", StringComparison.OrdinalIgnoreCase))
+                        {
+                            if (session.Options.Authentication is not null)
+                                throw new AuthenticationExpiredException(
+                                    string.IsNullOrWhiteSpace(reason) ? "This video requires login." : reason);
+                            throw new AuthenticationRequiredException(
+                                string.IsNullOrWhiteSpace(reason) ? "This video requires login." : reason);
+                        }
+
+                        var sanitizedReason = InnerTubeSession.Sanitize(string.IsNullOrWhiteSpace(reason) ? status : reason);
+                        throw new ResourceUnavailableException($"Video '{videoId}' is unavailable: {sanitizedReason}");
+                    }
+                }
+
+                return ModelBinding.Attach(session.Owner, suggestions);
+            }
+            finally
+            {
+                playerDoc?.Dispose();
+                nextDoc?.Dispose();
+                if (playerTask.IsCompletedSuccessfully && playerDoc is null)
+                    playerTask.Result?.Dispose();
+                if (nextTask.IsCompletedSuccessfully && nextDoc is null)
+                    nextTask.Result.Dispose();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (YouTubeException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            throw new YouTubeRequestException(
+                $"Failed to load suggestions for video '{videoId}': {InnerTubeSession.Sanitize(ex.Message)}",
+                "video.suggestions", null, ex);
+        }
+    }
+
+    public async Task<AutoplaySuggestion?> GetAutoplayAsync(VideoId videoId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var nextDoc = await session.GetCachedVideoNextDocumentAsync(videoId, cancellationToken)
+                .ConfigureAwait(false);
+            ValidateNextRoot(nextDoc.RootElement, videoId);
+            var autoplay = VideoSuggestionsParser.ParseAutoplay(nextDoc.RootElement, videoId);
+            return autoplay is null ? null : ModelBinding.Attach(session.Owner, autoplay);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (YouTubeException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            throw new YouTubeRequestException(
+                $"Failed to load autoplay suggestion for video '{videoId}': {InnerTubeSession.Sanitize(ex.Message)}",
+                "video.autoplay", null, ex);
+        }
+    }
+
+    public async Task<PostVideoSuggestions?> GetAfterVideoSuggestionsAsync(
+        VideoId videoId,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var nextDoc = await session.GetCachedVideoNextDocumentAsync(videoId, cancellationToken)
+                .ConfigureAwait(false);
+            ValidateNextRoot(nextDoc.RootElement, videoId);
+            var afterVideo = VideoSuggestionsParser.ParseAfterVideo(nextDoc.RootElement);
+            return afterVideo is null ? null : ModelBinding.Attach(session.Owner, afterVideo);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (YouTubeException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            throw new YouTubeRequestException(
+                $"Failed to load post-video suggestions for video '{videoId}': {InnerTubeSession.Sanitize(ex.Message)}",
+                "video.afterVideo", null, ex);
+        }
+    }
+
+    public async Task<Page<VideoSuggestionItem, RelatedSuggestionsContinuation>> GetRelatedPageAsync(
+        VideoId videoId,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var nextDoc = await session.GetCachedVideoNextDocumentAsync(videoId, cancellationToken)
+                .ConfigureAwait(false);
+            ValidateNextRoot(nextDoc.RootElement, videoId);
+            var sidebar = VideoSuggestionsParser.ParseSidebar(nextDoc.RootElement, videoId);
+            return ModelBinding.AttachPage(
+                session.Owner,
+                new Page<VideoSuggestionItem, RelatedSuggestionsContinuation>(sidebar.Items, sidebar.Next));
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (YouTubeException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            throw new YouTubeRequestException(
+                $"Failed to load sidebar suggestions for video '{videoId}': {InnerTubeSession.Sanitize(ex.Message)}",
+                "video.related", null, ex);
+        }
+    }
+
+    public async Task<Page<VideoSuggestionItem, RelatedSuggestionsContinuation>> GetRelatedPageAsync(
+        RelatedSuggestionFilter filter,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(filter);
+        var target = filter.Target.Value;
+        if (string.IsNullOrWhiteSpace(target.ContinuationToken))
+        {
+            if (string.IsNullOrWhiteSpace(target.VideoId.Value))
+                throw new InvalidOperationException(
+                    "This suggestion filter is not associated with a fetched video. Fetch suggestions first and pass one of its filters.");
+            return await GetRelatedPageAsync(target.VideoId, cancellationToken).ConfigureAwait(false);
+        }
+
+        try
+        {
+            using var doc = await session.PostInnerTubeAsync(
+                "next",
+                writer => writer.WriteString("continuation", target.ContinuationToken),
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+            ValidateNextRoot(doc.RootElement, target.VideoId);
+            var page = VideoSuggestionsParser.ParseSidebarContinuation(
+                doc.RootElement,
+                string.IsNullOrWhiteSpace(target.VideoId.Value) ? null : target.VideoId.Value,
+                filter.Title);
+            return ModelBinding.AttachPage(session.Owner, page);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (YouTubeException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            throw new YouTubeRequestException(
+                $"Failed to load filtered sidebar suggestions '{filter.Title}': {InnerTubeSession.Sanitize(ex.Message)}",
+                "video.related", null, ex);
+        }
+    }
+
+    public async Task<Page<VideoSuggestionItem, RelatedSuggestionsContinuation>> GetRelatedPageAsync(
+        RelatedSuggestionsContinuation continuation,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(continuation);
+
+        try
+        {
+            using var doc = await session.PostInnerTubeAsync(
+                "next",
+                writer => writer.WriteString("continuation", continuation.Token),
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object || doc.RootElement.TryGetProperty("error", out _))
+                throw new YouTubeProtocolException("Unexpected watch continuation response.");
+            var page = VideoSuggestionsParser.ParseSidebarContinuation(
+                doc.RootElement,
+                continuation.VideoId,
+                continuation.FilterTitle);
+            return ModelBinding.AttachPage(session.Owner, page);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (YouTubeException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            throw new YouTubeRequestException(
+                $"Failed to load next sidebar suggestions page: {InnerTubeSession.Sanitize(ex.Message)}",
+                "video.related", null, ex);
+        }
+    }
+
+    private static void ValidateNextRoot(JsonElement root, VideoId videoId)
+    {
+        if (root.ValueKind != JsonValueKind.Object || root.TryGetProperty("error", out _))
+            throw new YouTubeProtocolException($"Unexpected watch response for video '{videoId}'.");
     }
 
     public async Task<VideoReplayHeatmap?> GetReplayHeatmapAsync(VideoId videoId, CancellationToken cancellationToken)
@@ -414,7 +681,7 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
             using var doc = await session.GetCachedVideoNextDocumentAsync(videoId, cancellationToken)
                 .ConfigureAwait(false);
 
-            var data = ParseNextResponse(doc.RootElement);
+            var data = ParseNextResponse(doc.RootElement, videoId);
             if (includeReplayHeatmap)
                 data.ReplayHeatmap = ReadReplayHeatmap(doc.RootElement, videoId);
             return data;
@@ -444,7 +711,7 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
         run.GetPropertyOrDefault("navigationEndpoint").GetPropertyOrDefault("commandMetadata")
             .GetPropertyOrDefault("webCommandMetadata").GetText("url") == "/feed/hype";
 
-    private static NextVideoData ParseNextResponse(JsonElement root)
+    private static NextVideoData ParseNextResponse(JsonElement root, VideoId videoId)
     {
         var overlays = root.GetPropertyOrDefault("playerOverlays");
         var progressFromOverlays = InnerTubeElement.ParsePlaybackProgress(overlays);
@@ -455,11 +722,19 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
                       root.TryGetProperty("reelWatchEndpoint", out _) ||
                       overlays.GetPropertyOrDefault("reelPlayerOverlayRenderer").ValueKind == JsonValueKind.Object ||
                       overlays.GetPropertyOrDefault("reelPlayerHeaderRenderer").ValueKind == JsonValueKind.Object;
+        var afterVideo = VideoSuggestionsParser.ParseAfterVideo(root);
+        var sidebar = VideoSuggestionsParser.ParseSidebar(root, videoId, out var legacyAutoplay);
+        var autoplay = VideoSuggestionsParser.ParseAutoplay(root, sidebar, afterVideo, legacyAutoplay);
+        var linkedVideo = VideoSuggestionsParser.ParseLinkedVideo(root);
         var data = new NextVideoData
         {
             PlaybackProgress = MergePlaybackProgress(progressFromOverlays, progressFromEndpoint),
             IsShort = isShort,
-            Interactivity = VideoInteractivityParser.Parse(root, watchNext: true)
+            Interactivity = VideoInteractivityParser.Parse(root, watchNext: true),
+            AfterVideo = afterVideo,
+            Sidebar = sidebar,
+            Autoplay = autoplay,
+            LinkedVideo = linkedVideo
         };
 
         if (root.TryGetProperty("contents", out var contents) &&
@@ -894,6 +1169,10 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
         public List<VideoAttributeItem> Music { get; } = [];
         public List<VideoChapter> Chapters { get; } = [];
         public VideoInteractivity? Interactivity { get; init; }
+        public AutoplaySuggestion? Autoplay { get; init; }
+        public PostVideoSuggestions? AfterVideo { get; init; }
+        public SidebarSuggestions Sidebar { get; init; } = SidebarSuggestions.Empty;
+        public RelatedVideoLink? LinkedVideo { get; init; }
         public VideoReplayHeatmap? ReplayHeatmap { get; set; }
         public YoutubeAPI.Models.Hype.HypeBadge? HypeBadge { get; set; }
     }
@@ -1562,7 +1841,7 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
         DateTimeOffset utcNow)
     {
         var playerData = ParsePlayerResponse(playerRoot, utcNow);
-        var nextData = nextRoot.HasValue ? ParseNextResponse(nextRoot.Value) : null;
+        var nextData = nextRoot.HasValue ? ParseNextResponse(nextRoot.Value, videoId) : null;
         var details = BuildLiveBroadcastDetails(playerData, nextData, utcNow);
         var state = details?.State ?? LiveBroadcastState.None;
         var isPlayable = string.IsNullOrEmpty(playerData.PlayabilityStatus) ||
@@ -1648,7 +1927,11 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
 
     private static PlayerVideoData ParsePlayerResponse(JsonElement root, DateTimeOffset utcNow)
     {
-        var data = new PlayerVideoData { Interactivity = VideoInteractivityParser.Parse(root) };
+        var data = new PlayerVideoData
+        {
+            Interactivity = VideoInteractivityParser.Parse(root),
+            FeaturedPromotions = VideoSuggestionsParser.ParseFeaturedPromotions(root)
+        };
         bool? isLiveNow = null;
         bool isLiveContent = false;
         bool isUpcoming = false;
@@ -1979,6 +2262,7 @@ internal sealed partial class VideosHandler(InnerTubeSession session) : IYouTube
         public string? PlayabilityReason { get; set; }
         public PlaybackTrackingInfo? PlaybackTracking { get; set; }
         public VideoInteractivity? Interactivity { get; init; }
+        public IReadOnlyList<FeaturedPromotion> FeaturedPromotions { get; init; } = [];
         public string? Category { get; set; }
         public bool? IsFamilySafe { get; set; }
         public bool? IsUnlisted { get; set; }

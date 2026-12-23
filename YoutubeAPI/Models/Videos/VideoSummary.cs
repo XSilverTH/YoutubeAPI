@@ -2,6 +2,7 @@ using System.Text.Json.Serialization;
 using YoutubeAPI.Infrastructure;
 using YoutubeAPI.Models.Channels;
 using YoutubeAPI.Models.Common;
+using YoutubeAPI.Models.Continuations;
 using YoutubeAPI.Models.Enums;
 using YoutubeAPI.Models.Live;
 using YoutubeAPI.Models.Streams;
@@ -41,6 +42,16 @@ public sealed record VideoSummary(
 
     public Task<Video> GetDetailsAsync(CancellationToken cancellationToken = default) =>
         Owner.RequireClient().Videos.GetAsync(Id, cancellationToken);
+
+    public Task<VideoSuggestions> GetSuggestionsAsync(CancellationToken cancellationToken = default) =>
+        Owner.RequireClient().Videos.GetSuggestionsAsync(Id, cancellationToken);
+
+    public Task<Page<VideoSuggestionItem, RelatedSuggestionsContinuation>> GetRelatedPageAsync(
+        CancellationToken cancellationToken = default) =>
+        Owner.RequireClient().Videos.GetRelatedPageAsync(Id, cancellationToken);
+
+    public IAsyncEnumerable<VideoSuggestionItem> GetRelatedAsync(CancellationToken cancellationToken = default) =>
+        Owner.RequireClient().Videos.GetRelatedAsync(Id, cancellationToken);
 
     public Task<StreamManifest> GetStreamManifestAsync(CancellationToken cancellationToken = default) =>
         Owner.RequireClient().Videos.GetStreamManifestAsync(Id, cancellationToken);

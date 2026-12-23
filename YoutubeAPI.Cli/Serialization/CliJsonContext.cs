@@ -36,6 +36,7 @@ namespace YoutubeAPI.Cli.Serialization;
         typeof(PostIdJsonConverter),
         typeof(TranscriptTrackIdJsonConverter),
         typeof(CommentRepliesContinuationJsonConverter),
+        typeof(RelatedSuggestionsContinuationJsonConverter),
         typeof(JsonStringEnumConverter<VideoRating>),
         typeof(JsonStringEnumConverter<PostVoteStatus>),
         typeof(JsonStringEnumConverter<SearchKind>),
@@ -58,6 +59,22 @@ namespace YoutubeAPI.Cli.Serialization;
 [JsonSerializable(typeof(HypeBadge))]
 [JsonSerializable(typeof(Video))]
 [JsonSerializable(typeof(VideoInteractivity))]
+[JsonSerializable(typeof(VideoSuggestions))]
+[JsonSerializable(typeof(VideoSuggestionsAtTime))]
+[JsonSerializable(typeof(AutoplaySuggestion))]
+[JsonSerializable(typeof(PostVideoSuggestions))]
+[JsonSerializable(typeof(SidebarSuggestions))]
+[JsonSerializable(typeof(RelatedSuggestionFilter))]
+[JsonSerializable(typeof(VideoSuggestionItem))]
+[JsonSerializable(typeof(SuggestedVideo))]
+[JsonSerializable(typeof(SuggestedPlaylist))]
+[JsonSerializable(typeof(FeaturedPromotion))]
+[JsonSerializable(typeof(RelatedVideoLink))]
+[JsonSerializable(typeof(RelatedSuggestionsContinuation))]
+[JsonSerializable(typeof(VideoAutoplayResult))]
+[JsonSerializable(typeof(VideoAfterVideoResult))]
+[JsonSerializable(typeof(VideoSuggestionsAtResult))]
+[JsonSerializable(typeof(PageEnvelope<VideoSuggestionItem>))]
 [JsonSerializable(typeof(VideoSummary))]
 [JsonSerializable(typeof(Channel))]
 [JsonSerializable(typeof(ChannelSummary))]

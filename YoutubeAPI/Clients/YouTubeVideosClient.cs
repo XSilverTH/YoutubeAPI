@@ -1,4 +1,5 @@
 using YoutubeAPI.Infrastructure;
+using YoutubeAPI.Models.Continuations;
 using YoutubeAPI.Models.Enums;
 using YoutubeAPI.Models.Streams;
 using YoutubeAPI.Models.ValueTypes;
@@ -13,6 +14,48 @@ public interface IVideosClient
     PlaybackTracker CreatePlaybackTracker(Video video);
     Task<Video> GetAsync(VideoId videoId, CancellationToken cancellationToken = default);
     Task<Video> GetAsync(string videoId, CancellationToken cancellationToken = default);
+    /// <summary>
+    ///     Gets all suggestions associated with a video: autoplay candidate, creator end screen,
+    ///     creator information cards, featured promotions, post-video suggestions, sidebar recommendations,
+    ///     and any Short-linked related video.
+    /// </summary>
+    Task<VideoSuggestions> GetSuggestionsAsync(VideoId videoId, CancellationToken cancellationToken = default);
+    /// <summary>Gets all suggestions associated with a video ID or supported URL.</summary>
+    Task<VideoSuggestions> GetSuggestionsAsync(string videoId, CancellationToken cancellationToken = default) =>
+        GetSuggestionsAsync(VideoId.Parse(videoId), cancellationToken);
+    /// <summary>Gets the autoplay ("Up next") candidate for a video, or <c>null</c> if unavailable.</summary>
+    Task<AutoplaySuggestion?> GetAutoplayAsync(VideoId videoId, CancellationToken cancellationToken = default);
+    /// <summary>Gets the autoplay ("Up next") candidate for a video ID or supported URL, or <c>null</c> if unavailable.</summary>
+    Task<AutoplaySuggestion?> GetAutoplayAsync(string videoId, CancellationToken cancellationToken = default) =>
+        GetAutoplayAsync(VideoId.Parse(videoId), cancellationToken);
+    /// <summary>Gets the post-video suggestions shown inside the player after playback finishes, or <c>null</c> if unavailable.</summary>
+    Task<PostVideoSuggestions?> GetAfterVideoSuggestionsAsync(VideoId videoId, CancellationToken cancellationToken = default);
+    /// <summary>Gets the post-video suggestions for a video ID or supported URL, or <c>null</c> if unavailable.</summary>
+    Task<PostVideoSuggestions?> GetAfterVideoSuggestionsAsync(string videoId, CancellationToken cancellationToken = default) =>
+        GetAfterVideoSuggestionsAsync(VideoId.Parse(videoId), cancellationToken);
+    /// <summary>Gets the first page of sidebar suggestions for a video.</summary>
+    Task<Page<VideoSuggestionItem, RelatedSuggestionsContinuation>> GetRelatedPageAsync(
+        VideoId videoId, CancellationToken cancellationToken = default);
+    /// <summary>Gets the first page of sidebar suggestions for a video ID or supported URL.</summary>
+    Task<Page<VideoSuggestionItem, RelatedSuggestionsContinuation>> GetRelatedPageAsync(
+        string videoId, CancellationToken cancellationToken = default) =>
+        GetRelatedPageAsync(VideoId.Parse(videoId), cancellationToken);
+    /// <summary>Gets the first page of sidebar suggestions using one of the video's available topic/category filters.</summary>
+    Task<Page<VideoSuggestionItem, RelatedSuggestionsContinuation>> GetRelatedPageAsync(
+        RelatedSuggestionFilter filter, CancellationToken cancellationToken = default);
+    /// <summary>Gets the next page of sidebar suggestions using a continuation token.</summary>
+    Task<Page<VideoSuggestionItem, RelatedSuggestionsContinuation>> GetRelatedPageAsync(
+        RelatedSuggestionsContinuation continuation, CancellationToken cancellationToken = default);
+    /// <summary>Streams sidebar suggestions for a video across pages.</summary>
+    IAsyncEnumerable<VideoSuggestionItem> GetRelatedAsync(
+        VideoId videoId, CancellationToken cancellationToken = default);
+    /// <summary>Streams sidebar suggestions for a video ID or supported URL across pages.</summary>
+    IAsyncEnumerable<VideoSuggestionItem> GetRelatedAsync(
+        string videoId, CancellationToken cancellationToken = default) =>
+        GetRelatedAsync(VideoId.Parse(videoId), cancellationToken);
+    /// <summary>Streams sidebar suggestions across pages using one of the video's available topic/category filters.</summary>
+    IAsyncEnumerable<VideoSuggestionItem> GetRelatedAsync(
+        RelatedSuggestionFilter filter, CancellationToken cancellationToken = default);
     /// <summary>Gets YouTube's Most replayed heatmap, or <c>null</c> if no usable data was supplied.</summary>
     /// <remarks>A failed request throws rather than returning <c>null</c>.</remarks>
     async Task<VideoReplayHeatmap?> GetReplayHeatmapAsync(VideoId videoId, CancellationToken cancellationToken = default) =>
@@ -71,6 +114,66 @@ public sealed class YouTubeVideosClient : IVideosClient
         _handler.GetAsync(videoId, cancellationToken);
     public Task<Video> GetAsync(string videoId, CancellationToken cancellationToken = default) =>
         GetAsync(VideoId.Parse(videoId), cancellationToken);
+
+    /// <inheritdoc />
+    public Task<VideoSuggestions> GetSuggestionsAsync(VideoId videoId, CancellationToken cancellationToken = default) =>
+        _handler.GetSuggestionsAsync(videoId, cancellationToken);
+    /// <inheritdoc />
+    public Task<VideoSuggestions> GetSuggestionsAsync(string videoId, CancellationToken cancellationToken = default) =>
+        GetSuggestionsAsync(VideoId.Parse(videoId), cancellationToken);
+
+    /// <inheritdoc />
+    public Task<AutoplaySuggestion?> GetAutoplayAsync(VideoId videoId, CancellationToken cancellationToken = default) =>
+        _handler.GetAutoplayAsync(videoId, cancellationToken);
+    /// <inheritdoc />
+    public Task<AutoplaySuggestion?> GetAutoplayAsync(string videoId, CancellationToken cancellationToken = default) =>
+        GetAutoplayAsync(VideoId.Parse(videoId), cancellationToken);
+
+    /// <inheritdoc />
+    public Task<PostVideoSuggestions?> GetAfterVideoSuggestionsAsync(VideoId videoId, CancellationToken cancellationToken = default) =>
+        _handler.GetAfterVideoSuggestionsAsync(videoId, cancellationToken);
+    /// <inheritdoc />
+    public Task<PostVideoSuggestions?> GetAfterVideoSuggestionsAsync(string videoId, CancellationToken cancellationToken = default) =>
+        GetAfterVideoSuggestionsAsync(VideoId.Parse(videoId), cancellationToken);
+
+    /// <inheritdoc />
+    public Task<Page<VideoSuggestionItem, RelatedSuggestionsContinuation>> GetRelatedPageAsync(
+        VideoId videoId, CancellationToken cancellationToken = default) =>
+        _handler.GetRelatedPageAsync(videoId, cancellationToken);
+    /// <inheritdoc />
+    public Task<Page<VideoSuggestionItem, RelatedSuggestionsContinuation>> GetRelatedPageAsync(
+        string videoId, CancellationToken cancellationToken = default) =>
+        GetRelatedPageAsync(VideoId.Parse(videoId), cancellationToken);
+    /// <inheritdoc />
+    public Task<Page<VideoSuggestionItem, RelatedSuggestionsContinuation>> GetRelatedPageAsync(
+        RelatedSuggestionFilter filter, CancellationToken cancellationToken = default) =>
+        _handler.GetRelatedPageAsync(filter, cancellationToken);
+    /// <inheritdoc />
+    public Task<Page<VideoSuggestionItem, RelatedSuggestionsContinuation>> GetRelatedPageAsync(
+        RelatedSuggestionsContinuation continuation, CancellationToken cancellationToken = default) =>
+        _handler.GetRelatedPageAsync(continuation, cancellationToken);
+
+    /// <inheritdoc />
+    public IAsyncEnumerable<VideoSuggestionItem> GetRelatedAsync(
+        VideoId videoId, CancellationToken cancellationToken = default) =>
+        PageItems.Stream(
+            ct => GetRelatedPageAsync(videoId, ct),
+            GetRelatedPageAsync,
+            cancellationToken);
+    /// <inheritdoc />
+    public IAsyncEnumerable<VideoSuggestionItem> GetRelatedAsync(
+        string videoId, CancellationToken cancellationToken = default) =>
+        GetRelatedAsync(VideoId.Parse(videoId), cancellationToken);
+    /// <inheritdoc />
+    public IAsyncEnumerable<VideoSuggestionItem> GetRelatedAsync(
+        RelatedSuggestionFilter filter, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(filter);
+        return PageItems.Stream(
+            ct => GetRelatedPageAsync(filter, ct),
+            GetRelatedPageAsync,
+            cancellationToken);
+    }
 
     /// <inheritdoc />
     public Task<VideoReplayHeatmap?> GetReplayHeatmapAsync(VideoId videoId, CancellationToken cancellationToken = default) =>

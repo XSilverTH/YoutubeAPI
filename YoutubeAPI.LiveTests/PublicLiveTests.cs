@@ -4,6 +4,7 @@ using YoutubeAPI.Models.Enums;
 using YoutubeAPI.Models.Live;
 using YoutubeAPI.Models.Search;
 using YoutubeAPI.Models.ValueTypes;
+using YoutubeAPI.Models.Videos;
 
 namespace YoutubeAPI.LiveTests;
 
@@ -337,5 +338,31 @@ public class PublicLiveTests
                 break;
         }
         Assert.NotEmpty(events);
+    }
+
+    [Fact]
+    public async Task VideoSuggestionsAutoplayAfterVideoAndSidebarWorkLive()
+    {
+        if (!LiveTestEnvironment.IsPublicEnabled())
+            return;
+
+        using var client = new YouTubeClient();
+        var video = await client.Videos.GetAsync("be4JB2Xe0Vc");
+        var suggestions = await video.GetSuggestionsAsync();
+
+        Assert.Equal(video.Id, suggestions.VideoId);
+        Assert.NotNull(suggestions.Autoplay);
+        Assert.False(string.IsNullOrWhiteSpace(suggestions.Autoplay!.Video.Title));
+        Assert.NotNull(suggestions.AfterVideo);
+        Assert.NotEmpty(suggestions.AfterVideo!.Items);
+        Assert.NotEmpty(suggestions.Sidebar.Items);
+
+        if (suggestions.Sidebar.Next is { } next)
+        {
+            var exported = next.Export();
+            var imported = RelatedSuggestionsContinuation.Import(exported);
+            var page2 = await client.Videos.GetRelatedPageAsync(imported);
+            Assert.NotEmpty(page2.Items);
+        }
     }
 }

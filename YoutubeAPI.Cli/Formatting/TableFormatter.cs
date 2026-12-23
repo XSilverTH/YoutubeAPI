@@ -627,6 +627,204 @@ public static class TableFormatter
         _ => destination.Url?.ToString() ?? "Unsupported destination"
     };
 
+    public static void RenderVideoSuggestions(VideoSuggestions suggestions, TextWriter writer)
+    {
+        writer.WriteLine($"Video:        {Safe(suggestions.VideoId.Value)}");
+
+        writer.WriteLine();
+        writer.WriteLine("Autoplay:");
+        if (suggestions.Autoplay is { } autoplay)
+        {
+            RenderAutoplayDetails(autoplay, writer);
+        }
+        else
+        {
+            writer.WriteLine("  none reported");
+        }
+
+        if (suggestions.LinkedVideo is { } linked)
+        {
+            writer.WriteLine();
+            writer.WriteLine("Linked video:");
+            writer.WriteLine($"  ID:         {Safe(linked.VideoId.Value)}");
+            if (!string.IsNullOrWhiteSpace(linked.Title))
+                writer.WriteLine($"  Title:      {Safe(linked.Title)}");
+            writer.WriteLine($"  URL:        {Safe(linked.Url.AbsoluteUri)}");
+        }
+
+        if (suggestions.FeaturedPromotions.Count > 0)
+        {
+            writer.WriteLine();
+            writer.WriteLine($"Featured promotions ({suggestions.FeaturedPromotions.Count}):");
+            foreach (var promo in suggestions.FeaturedPromotions)
+            {
+                writer.WriteLine($"  {promo.Kind}: {Safe(promo.Title ?? promo.Id)}");
+                if (promo.Window != default)
+                    writer.WriteLine($"  Visible:    {DescribeWindow(promo.Window)}");
+                if (promo.Destination is not null)
+                    writer.WriteLine($"  Target:     {Safe(DescribeDestination(promo.Destination))}");
+            }
+        }
+
+        writer.WriteLine();
+        RenderVideoInteractivity(new VideoInteractivity(suggestions.Cards, suggestions.EndScreen), writer);
+
+        writer.WriteLine();
+        if (suggestions.AfterVideo is { } afterVideo)
+        {
+            writer.WriteLine($"After video ({afterVideo.Items.Count}){(string.IsNullOrWhiteSpace(afterVideo.Title) ? "" : $" — {Safe(afterVideo.Title)}")}:");
+            RenderVideoSuggestionItemsTable(afterVideo.Items, writer);
+        }
+        else
+        {
+            writer.WriteLine("After video:  none reported");
+        }
+
+        writer.WriteLine();
+        var sidebar = suggestions.Sidebar;
+        writer.WriteLine($"Sidebar ({sidebar.Items.Count}{(sidebar.HasMore ? "+" : "")}):");
+        if (sidebar.Filters.Count > 0)
+        {
+            var filterLabels = sidebar.Filters.Select(f => f.IsSelected ? $"[{Safe(f.Title)}]" : Safe(f.Title));
+            writer.WriteLine($"Filters:      {string.Join(", ", filterLabels)}");
+        }
+        if (sidebar.Items.Count > 0)
+            RenderVideoSuggestionItemsTable(sidebar.Items, writer);
+        else
+            writer.WriteLine("  none reported");
+        RenderContinuation(sidebar.Next?.Export(), writer);
+    }
+
+    public static void RenderVideoSuggestionsAt(VideoSuggestionsAtResult result, TextWriter writer)
+    {
+        writer.WriteLine($"Video:        {Safe(result.VideoId.Value)}");
+        writer.WriteLine($"Position:     {result.Active.Position}");
+        if (!result.Active.HasAny)
+        {
+            writer.WriteLine("No timed creator suggestions active at this timestamp.");
+            return;
+        }
+
+        if (result.Active.ActiveCards.Count > 0)
+        {
+            writer.WriteLine();
+            writer.WriteLine($"Active cards ({result.Active.ActiveCards.Count}):");
+            foreach (var card in result.Active.ActiveCards)
+                writer.WriteLine($"  - {Safe(card.Title ?? card.Teaser?.Text ?? card.Id)}{(card.Destination is not null ? $" -> {Safe(DescribeDestination(card.Destination))}" : "")}");
+        }
+
+        if (result.Active.ScheduledTeasers.Count > 0)
+        {
+            writer.WriteLine();
+            writer.WriteLine($"Scheduled card teasers ({result.Active.ScheduledTeasers.Count}):");
+            foreach (var card in result.Active.ScheduledTeasers)
+                writer.WriteLine($"  - {Safe(card.Teaser?.Text ?? card.Title ?? card.Id)}");
+        }
+
+        if (result.Active.EndScreenElements.Count > 0)
+        {
+            writer.WriteLine();
+            writer.WriteLine($"End screen elements ({result.Active.EndScreenElements.Count}):");
+            foreach (var element in result.Active.EndScreenElements)
+                writer.WriteLine($"  - {element.Kind}: {Safe(element.Title ?? element.Id)}{(element.Destination is not null ? $" -> {Safe(DescribeDestination(element.Destination))}" : "")}");
+        }
+
+        if (result.Active.FeaturedPromotions.Count > 0)
+        {
+            writer.WriteLine();
+            writer.WriteLine($"Featured promotions ({result.Active.FeaturedPromotions.Count}):");
+            foreach (var promo in result.Active.FeaturedPromotions)
+                writer.WriteLine($"  - {promo.Kind}: {Safe(promo.Title ?? promo.Id)}{(promo.Destination is not null ? $" -> {Safe(DescribeDestination(promo.Destination))}" : "")}");
+        }
+    }
+
+    public static void RenderVideoAutoplay(VideoAutoplayResult result, TextWriter writer)
+    {
+        writer.WriteLine($"Video:        {Safe(result.VideoId.Value)}");
+        if (result.Autoplay is null)
+        {
+            writer.WriteLine("Autoplay:     none reported");
+            return;
+        }
+
+        RenderAutoplayDetails(result.Autoplay, writer);
+    }
+
+    public static void RenderVideoAfterVideo(VideoAfterVideoResult result, TextWriter writer)
+    {
+        writer.WriteLine($"Video:        {Safe(result.VideoId.Value)}");
+        if (result.AfterVideo is null || result.AfterVideo.Items.Count == 0)
+        {
+            writer.WriteLine("After video:  none reported");
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(result.AfterVideo.Title))
+            writer.WriteLine($"Title:        {Safe(result.AfterVideo.Title)}");
+        writer.WriteLine();
+        RenderVideoSuggestionItemsTable(result.AfterVideo.Items, writer);
+    }
+
+    public static void RenderVideoSuggestionItems(
+        IReadOnlyList<VideoSuggestionItem> items,
+        string? next,
+        TextWriter writer)
+    {
+        if (items.Count == 0)
+        {
+            writer.WriteLine("No sidebar suggestions found.");
+        }
+        else
+        {
+            RenderVideoSuggestionItemsTable(items, writer);
+        }
+
+        RenderContinuation(next, writer);
+    }
+
+    private static void RenderAutoplayDetails(AutoplaySuggestion autoplay, TextWriter writer)
+    {
+        if (!string.IsNullOrWhiteSpace(autoplay.Label))
+            writer.WriteLine($"  Label:      {Safe(autoplay.Label)}");
+        writer.WriteLine($"  ID:         {Safe(autoplay.Video.Id.Value)}");
+        writer.WriteLine($"  Title:      {Safe(autoplay.Video.Title)}");
+        writer.WriteLine($"  Channel:    {Safe(autoplay.Video.Channel.Title)}");
+        if (autoplay.Video.Duration is { } dur)
+            writer.WriteLine($"  Duration:   {FormatDuration(dur)}");
+        if (autoplay.Countdown is { } countdown)
+            writer.WriteLine($"  Countdown:  {countdown.TotalSeconds.ToString("0.#", CultureInfo.InvariantCulture)}s");
+        if (autoplay.FullscreenCountdown is { } fsCountdown)
+            writer.WriteLine($"  Fullscreen: {fsCountdown.TotalSeconds.ToString("0.#", CultureInfo.InvariantCulture)}s");
+        if (autoplay.PlaylistId is { } pid)
+            writer.WriteLine($"  Playlist:   {Safe(pid.Value)}");
+        if (autoplay.IsEnabled is { } enabled)
+            writer.WriteLine($"  Enabled:    {(enabled ? "Yes" : "No")}");
+    }
+
+    private static void RenderVideoSuggestionItemsTable(IReadOnlyList<VideoSuggestionItem> items, TextWriter writer)
+    {
+        var headers = new[] { "Kind", "ID", "Title", "Channel", "Length/Items" };
+        var rows = new List<IReadOnlyList<string>>(items.Count);
+        foreach (var item in items)
+        {
+            switch (item)
+            {
+                case SuggestedVideo sv:
+                    var kindLabel = sv.Video.IsShort ? "short" : sv.Video.LiveState == LiveBroadcastState.Live ? "live" : "video";
+                    var title = string.IsNullOrWhiteSpace(sv.ShelfTitle) ? sv.Video.Title : $"[{sv.ShelfTitle}] {sv.Video.Title}";
+                    rows.Add([kindLabel, sv.Video.Id.Value, title, sv.Video.Channel.Title, FormatDuration(sv.Video.Duration)]);
+                    break;
+                case SuggestedPlaylist sp:
+                    var pKind = sp.Playlist.Kind == PlaylistKind.Mix ? "mix" : "playlist";
+                    var pTitle = string.IsNullOrWhiteSpace(sp.ShelfTitle) ? sp.Playlist.Title : $"[{sp.ShelfTitle}] {sp.Playlist.Title}";
+                    var count = sp.Playlist.ItemCount is { } c ? $"{c.ToString(CultureInfo.InvariantCulture)} videos" : "-";
+                    rows.Add([pKind, sp.Playlist.Id.Value, pTitle, sp.Playlist.Author?.Title ?? "-", count]);
+                    break;
+            }
+        }
+        RenderTable(headers, rows, writer);
+    }
+
     public static void RenderChannelSummary(Channel channel, TextWriter writer)
     {
         writer.WriteLine($"ID:           {Safe(channel.Id.Value)}");

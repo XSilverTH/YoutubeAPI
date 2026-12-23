@@ -454,7 +454,9 @@ internal sealed class SearchHandler(InnerTubeSession session) : IYouTubeSearchHa
 
         if (!contentType.Contains("PLAYLIST", StringComparison.OrdinalIgnoreCase) &&
             !contentType.Contains("PODCAST", StringComparison.OrdinalIgnoreCase) &&
-            !contentType.Contains("COURSE", StringComparison.OrdinalIgnoreCase))
+            !contentType.Contains("COURSE", StringComparison.OrdinalIgnoreCase) &&
+            !contentType.Contains("MIX", StringComparison.OrdinalIgnoreCase) &&
+            !contentType.Contains("RADIO", StringComparison.OrdinalIgnoreCase))
             return null;
 
         if (string.IsNullOrEmpty(contentId) || !PlaylistId.TryParse(contentId, out var playlistId))

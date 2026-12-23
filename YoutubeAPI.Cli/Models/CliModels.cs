@@ -133,3 +133,15 @@ public sealed record NotificationActionResult(
 public sealed record LiveChatArchiveResult(VideoId VideoId, string Path);
 
 public sealed record LiveChatSendResult(bool Success, VideoId VideoId, LiveChatTextMessage? Message);
+
+public sealed record VideoAutoplayResult(
+    VideoId VideoId,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] AutoplaySuggestion? Autoplay);
+
+public sealed record VideoAfterVideoResult(
+    VideoId VideoId,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] PostVideoSuggestions? AfterVideo);
+
+public sealed record VideoSuggestionsAtResult(
+    VideoId VideoId,
+    VideoSuggestionsAtTime Active);

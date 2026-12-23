@@ -182,7 +182,7 @@ internal static class VideoInteractivityParser
 
     private static VideoCard ReadCardContent(string? kind, JsonElement content, JsonElement alternateEndpoint = default) => new()
     {
-        Title = Text(content, "videoTitle") ?? Text(content, "playlistTitle") ?? Text(content, "channelTitle") ?? Text(content, "title"),
+        Title = Text(content, "videoTitle") ?? Text(content, "playlistTitle") ?? Text(content, "channelTitle") ?? Text(content, "title") ?? Text(content, "question"),
         Description = Text(content, "description") ?? Text(content, "descriptionText"),
         Message = Text(content, "message") ?? Text(content, "customMessage"),
         Byline = Text(content, "channelName") ?? Text(content, "shortBylineText") ?? Text(content, "subtitle"),
@@ -239,7 +239,7 @@ internal static class VideoInteractivityParser
         return new VideoEndScreen(Window(screen), elements);
     }
 
-    private static InteractiveDestination? Destination(JsonElement endpoint, string? kind)
+    internal static InteractiveDestination? Destination(JsonElement endpoint, string? kind)
     {
         if (endpoint.ValueKind != JsonValueKind.Object) return null;
         var watch = endpoint.GetPropertyOrDefault("watchEndpoint");
@@ -362,10 +362,10 @@ internal static class VideoInteractivityParser
         return null;
     }
 
-    private static PlaybackWindow Window(JsonElement node, string start = "startMs", string end = "endMs") =>
+    internal static PlaybackWindow Window(JsonElement node, string start = "startMs", string end = "endMs") =>
         new(Milliseconds(node, start), Milliseconds(node, end));
-    private static TimeSpan? Milliseconds(JsonElement node, string key) => Time(node, key, TimeSpan.TicksPerMillisecond);
-    private static TimeSpan? Time(JsonElement node, string key, long ticksPerUnit)
+    internal static TimeSpan? Milliseconds(JsonElement node, string key) => Time(node, key, TimeSpan.TicksPerMillisecond);
+    internal static TimeSpan? Time(JsonElement node, string key, long ticksPerUnit)
     {
         var value = node.GetPropertyOrDefault(key);
         var numeric = value.ValueKind switch
@@ -378,7 +378,7 @@ internal static class VideoInteractivityParser
             ? TimeSpan.FromTicks((long)(numeric * ticksPerUnit)) : null;
     }
 
-    private static int? Integer(JsonElement node, string key) => Number(node, key) is { } value && value is >= 0 and <= int.MaxValue &&
+    internal static int? Integer(JsonElement node, string key) => Number(node, key) is { } value && value is >= 0 and <= int.MaxValue &&
         value == Math.Truncate(value) ? (int)value : null;
     private static double? Number(JsonElement node, string key)
     {

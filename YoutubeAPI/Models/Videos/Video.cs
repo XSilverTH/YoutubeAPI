@@ -2,6 +2,7 @@ using System.Text.Json.Serialization;
 using YoutubeAPI.Infrastructure;
 using YoutubeAPI.Models.Common;
 using YoutubeAPI.Models.Comments;
+using YoutubeAPI.Models.Continuations;
 using YoutubeAPI.Models.Enums;
 using YoutubeAPI.Models.Live;
 using YoutubeAPI.Models.Streams;
@@ -75,6 +76,47 @@ public sealed record Video(
 
     [JsonIgnore]
     internal ModelState<PlaybackTrackingInfo?> Tracking { get; init; }
+
+    [JsonIgnore]
+    internal ModelState<VideoSuggestions?> CachedSuggestions { get; init; }
+
+    /// <summary>
+    ///     Gets all suggestions associated with this video: autoplay candidate, creator end screen,
+    ///     creator info cards, featured promotions, post-video suggestions, sidebar recommendations,
+    ///     and any Short-linked related video.
+    /// </summary>
+    /// <remarks>Reuses data already fetched with this video when available; otherwise requests watch data through the attached client.</remarks>
+    public Task<VideoSuggestions> GetSuggestionsAsync(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return CachedSuggestions.Value is { } cached
+            ? Task.FromResult(cached)
+            : Owner.RequireClient().Videos.GetSuggestionsAsync(Id, cancellationToken);
+    }
+
+    /// <summary>Gets the autoplay ("Up next") candidate for this video, or <c>null</c> if unavailable.</summary>
+    public async Task<AutoplaySuggestion?> GetAutoplayAsync(CancellationToken cancellationToken = default) =>
+        (await GetSuggestionsAsync(cancellationToken).ConfigureAwait(false)).Autoplay;
+
+    /// <summary>Gets the post-video suggestions shown inside the player after playback finishes, or <c>null</c> if unavailable.</summary>
+    public async Task<PostVideoSuggestions?> GetAfterVideoSuggestionsAsync(CancellationToken cancellationToken = default) =>
+        (await GetSuggestionsAsync(cancellationToken).ConfigureAwait(false)).AfterVideo;
+
+    /// <summary>Gets the first page of sidebar suggestions for this video.</summary>
+    public Task<Page<VideoSuggestionItem, RelatedSuggestionsContinuation>> GetRelatedPageAsync(
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return CachedSuggestions.Value is { } cached
+            ? Task.FromResult(new Page<VideoSuggestionItem, RelatedSuggestionsContinuation>(cached.Sidebar.Items, cached.Sidebar.Next))
+            : Owner.RequireClient().Videos.GetRelatedPageAsync(Id, cancellationToken);
+    }
+
+    /// <summary>Streams sidebar suggestions for this video across pages.</summary>
+    public IAsyncEnumerable<VideoSuggestionItem> GetRelatedAsync(CancellationToken cancellationToken = default) =>
+        CachedSuggestions.Value is { } cached
+            ? cached.Sidebar.GetAllAsync(cancellationToken)
+            : Owner.RequireClient().Videos.GetRelatedAsync(Id, cancellationToken);
 
     /// <summary>Gets YouTube's Most replayed heatmap, or <c>null</c> if unavailable.</summary>
     /// <remarks>Reuses the metadata result when available. Otherwise requests watch data through the attached client.</remarks>
