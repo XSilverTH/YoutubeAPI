@@ -89,6 +89,20 @@ public sealed class HistoryEntryIdJsonConverter : JsonConverter<HistoryEntryId>
     }
 }
 
+public sealed class NotificationIdJsonConverter : JsonConverter<NotificationId>
+{
+    public override NotificationId Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        var s = reader.GetString();
+        return s is not null ? NotificationId.Parse(s) : default;
+    }
+
+    public override void Write(Utf8JsonWriter writer, NotificationId value, JsonSerializerOptions options)
+    {
+        writer.WriteStringValue(value.Value);
+    }
+}
+
 public sealed class CommentIdJsonConverter : JsonConverter<CommentId>
 {
     public override CommentId Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)

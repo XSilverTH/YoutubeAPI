@@ -111,6 +111,39 @@ public class AuthenticatedLiveTests
     }
 
     [Fact]
+    public async Task GetNotificationsLiveReturnsUnreadCountAndPageWithContinuation()
+    {
+        if (!LiveTestEnvironment.IsAuthenticatedEnabled())
+            return;
+
+        using var client1 = LiveTestEnvironment.CreateAuthenticatedClient();
+        Assert.NotNull(client1);
+
+        var unreadCount = await client1.Account.Notifications.GetUnreadCountAsync();
+        Assert.True(unreadCount >= 0);
+
+        var page = await client1.Account.Notifications.GetPageAsync();
+        Assert.NotNull(page);
+        Assert.NotNull(page.Items);
+
+        if (page.Next != null)
+        {
+            var exported = page.Next.Export();
+            Assert.False(string.IsNullOrWhiteSpace(exported));
+
+            var imported = NotificationsContinuation.Import(exported);
+            Assert.NotNull(imported);
+
+            using var client2 = LiveTestEnvironment.CreateAuthenticatedClient();
+            Assert.NotNull(client2);
+
+            var page2 = await client2.Account.Notifications.GetPageAsync(imported);
+            Assert.NotNull(page2);
+            Assert.NotNull(page2.Items);
+        }
+    }
+
+    [Fact]
     public async Task GetMinePlaylistsPageAsyncLiveReturnsOwnedPlaylists()
     {
         if (!LiveTestEnvironment.IsAuthenticatedEnabled())

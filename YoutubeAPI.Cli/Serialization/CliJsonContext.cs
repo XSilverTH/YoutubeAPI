@@ -30,6 +30,7 @@ namespace YoutubeAPI.Cli.Serialization;
         typeof(PlaylistIdJsonConverter),
         typeof(PlaylistItemIdJsonConverter),
         typeof(HistoryEntryIdJsonConverter),
+        typeof(NotificationIdJsonConverter),
         typeof(CommentIdJsonConverter),
         typeof(PostIdJsonConverter),
         typeof(TranscriptTrackIdJsonConverter),
@@ -87,6 +88,13 @@ namespace YoutubeAPI.Cli.Serialization;
 [JsonSerializable(typeof(CommentRepliesContinuation))]
 [JsonSerializable(typeof(CommentAuthor))]
 [JsonSerializable(typeof(HistoryEntry))]
+[JsonSerializable(typeof(Notification))]
+[JsonSerializable(typeof(NotificationTarget))]
+[JsonSerializable(typeof(VideoNotificationTarget))]
+[JsonSerializable(typeof(PostNotificationTarget))]
+[JsonSerializable(typeof(ChannelNotificationTarget))]
+[JsonSerializable(typeof(PlaylistNotificationTarget))]
+[JsonSerializable(typeof(UrlNotificationTarget))]
 [JsonSerializable(typeof(Profile))]
 [JsonSerializable(typeof(Thumbnail))]
 [JsonSerializable(typeof(VideoStatistics))]
@@ -103,6 +111,7 @@ namespace YoutubeAPI.Cli.Serialization;
 [JsonSerializable(typeof(PageEnvelope<FeedItem>))]
 [JsonSerializable(typeof(PageEnvelope<ChannelSummary>))]
 [JsonSerializable(typeof(PageEnvelope<HistoryEntry>))]
+[JsonSerializable(typeof(PageEnvelope<Notification>))]
 [JsonSerializable(typeof(PageEnvelope<Post>))]
 [JsonSerializable(typeof(NdjsonContinuationControl))]
 [JsonSerializable(typeof(CliError))]
@@ -111,6 +120,8 @@ namespace YoutubeAPI.Cli.Serialization;
 [JsonSerializable(typeof(PlaylistActionResult))]
 [JsonSerializable(typeof(AccountActionResult))]
 [JsonSerializable(typeof(HistoryActionResult))]
+[JsonSerializable(typeof(NotificationCountResult))]
+[JsonSerializable(typeof(NotificationActionResult))]
 [JsonSerializable(typeof(RatingActionResult))]
 [JsonSerializable(typeof(RatingGetResult))]
 [JsonSerializable(typeof(StoryboardManifest))]
