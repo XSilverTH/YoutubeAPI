@@ -1,6 +1,7 @@
 using System.Text.Json.Serialization;
 using YoutubeAPI.Infrastructure;
 using YoutubeAPI.Models.Common;
+using YoutubeAPI.Models.Continuations;
 using YoutubeAPI.Models.ValueTypes;
 
 namespace YoutubeAPI.Models.Comments;
@@ -31,6 +32,21 @@ public sealed record Comment(
     ///     The animated image attachment, when the comment includes one.
     /// </summary>
     public Thumbnail? Gif { get; init; }
+
+    /// <summary>
+    ///     The number of nested replies to this comment, when reported by YouTube.
+    /// </summary>
+    public int? ReplyCount { get; init; }
+
+    /// <summary>
+    ///     Initial nested replies returned inline with this comment, if any.
+    /// </summary>
+    public IReadOnlyList<Comment> Replies { get; init; } = [];
+
+    /// <summary>
+    ///     Continuation token for loading nested replies to this comment, if any.
+    /// </summary>
+    public CommentRepliesContinuation? NextReplies { get; init; }
 
     [JsonIgnore]
     internal ModelState<YouTubeClient?> Owner { get; set; }

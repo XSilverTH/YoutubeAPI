@@ -44,6 +44,44 @@ public sealed class CommentActionTests
         Assert.Equal(unlikeToken, Assert.Single(unlikeRequest.RootElement.GetProperty("actions").EnumerateArray()).GetString());
     }
 
+    [Fact]
+    public async Task RepliesPageExtractsButtonContinuationAndNestedSubThreads()
+    {
+        var handler = new RecordingHandler(
+            Response.Bootstrap,
+            Response.RepliesWithButtonContinuationAndNestedThread,
+            Response.RepliesWithButtonViewModelContinuation);
+        using var httpClient = new HttpClient(handler);
+        using var client = new YouTubeClient(httpClient);
+
+        var firstPage = await client.Videos.Comments.GetRepliesPageAsync(
+            new CommentRepliesContinuation("initial-replies-token", "root-comment"));
+
+        Assert.Equal(2, firstPage.Items.Count);
+        var flatReply = firstPage.Items[0];
+        Assert.Equal("root-comment.reply-1", flatReply.Id.Value);
+        Assert.Empty(flatReply.Replies);
+        Assert.Null(flatReply.NextReplies);
+
+        var parentReply = firstPage.Items[1];
+        Assert.Equal("root-comment.reply-2", parentReply.Id.Value);
+        Assert.Equal(3, parentReply.ReplyCount);
+        var nestedReply = Assert.Single(parentReply.Replies);
+        Assert.Equal("root-comment.reply-2.nested-1", nestedReply.Id.Value);
+        Assert.NotNull(parentReply.NextReplies);
+        Assert.Equal("nested-more-token", parentReply.NextReplies!.Token);
+        Assert.Equal("browse", parentReply.NextReplies.Endpoint);
+
+        Assert.NotNull(firstPage.Next);
+        Assert.Equal("page-2-button-token", firstPage.Next!.Token);
+        Assert.Equal("next", firstPage.Next.Endpoint);
+
+        var secondPage = await client.Videos.Comments.GetRepliesPageAsync(firstPage.Next);
+        Assert.NotNull(secondPage.Next);
+        Assert.Equal("page-3-viewmodel-token", secondPage.Next!.Token);
+        Assert.Equal("browse", secondPage.Next.Endpoint);
+    }
+
     private sealed class RecordingHandler(params HttpResponseMessage[] responses) : HttpMessageHandler
     {
         private readonly Queue<HttpResponseMessage> _responses = new(responses);
@@ -62,6 +100,98 @@ public sealed class CommentActionTests
         public static HttpResponseMessage Bootstrap => Json("<html>\"INNERTUBE_API_KEY\":\"test-key\",\"INNERTUBE_CONTEXT_CLIENT_VERSION\":\"2.20260828.01.00\"</html>", "text/html");
         public static HttpResponseMessage Threads => Json("""
             {"onResponseReceivedEndpoints":[{"appendContinuationItemsAction":{"continuationItems":[{"commentThreadRenderer":{"comment":{"commentRenderer":{"commentId":"comment-id","contentText":{"simpleText":"Test comment"},"actionButtons":{"commentActionButtonsRenderer":{"likeButton":{"toggleButtonRenderer":{"defaultServiceEndpoint":{"performCommentActionEndpoint":{"action":"comment-like-secret"}},"toggledServiceEndpoint":{"performCommentActionEndpoint":{"action":"comment-unlike-secret"}}}}}}}}}}]}}]}
+            """);
+        public static HttpResponseMessage RepliesWithButtonContinuationAndNestedThread => Json("""
+            {
+              "onResponseReceivedEndpoints": [{
+                "appendContinuationItemsAction": {
+                  "continuationItems": [
+                    {
+                      "commentRenderer": {
+                        "commentId": "root-comment.reply-1",
+                        "contentText": { "simpleText": "First reply" }
+                      }
+                    },
+                    {
+                      "commentThreadRenderer": {
+                        "comment": {
+                          "commentRenderer": {
+                            "commentId": "root-comment.reply-2",
+                            "contentText": { "simpleText": "Reply with sub-replies" }
+                          }
+                        },
+                        "replies": {
+                          "commentRepliesRenderer": {
+                            "viewReplies": {
+                              "buttonRenderer": {
+                                "text": { "simpleText": "3 replies" }
+                              }
+                            },
+                            "subThreads": [
+                              {
+                                "commentRenderer": {
+                                  "commentId": "root-comment.reply-2.nested-1",
+                                  "contentText": { "simpleText": "Nested reply" }
+                                }
+                              },
+                              {
+                                "continuationItemRenderer": {
+                                  "button": {
+                                    "buttonRenderer": {
+                                      "command": {
+                                        "commandMetadata": { "webCommandMetadata": { "apiUrl": "/youtubei/v1/browse" } },
+                                        "continuationCommand": { "token": "nested-more-token" }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "continuationItemRenderer": {
+                        "button": {
+                          "buttonRenderer": {
+                            "text": { "runs": [{ "text": "Show more replies" }] },
+                            "command": {
+                              "commandMetadata": { "webCommandMetadata": { "apiUrl": "/youtubei/v1/next" } },
+                              "continuationCommand": { "token": "page-2-button-token" }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }]
+            }
+            """);
+        public static HttpResponseMessage RepliesWithButtonViewModelContinuation => Json("""
+            {
+              "onResponseReceivedEndpoints": [{
+                "appendContinuationItemsAction": {
+                  "continuationItems": [
+                    {
+                      "continuationItemRenderer": {
+                        "button": {
+                          "buttonViewModel": {
+                            "onTap": {
+                              "innertubeCommand": {
+                                "commandMetadata": { "webCommandMetadata": { "apiUrl": "/youtubei/v1/browse" } },
+                                "continuationCommand": { "token": "page-3-viewmodel-token" }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }]
+            }
             """);
         public static HttpResponseMessage Empty => Json("{}");
         private static HttpResponseMessage Json(string body, string contentType = "application/json") => new(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, contentType) };

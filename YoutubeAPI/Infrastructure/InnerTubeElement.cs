@@ -229,6 +229,32 @@ internal static partial class InnerTubeElement
                     ep.TryGetProperty("continuationCommand", out var cc) &&
                     cc.TryGetProperty("token", out var tok))
                     return (tok.GetString(), tracking);
+
+                if (cir.TryGetProperty("button", out var button))
+                {
+                    if (button.TryGetProperty("buttonRenderer", out var br))
+                    {
+                        var buttonTracking = br.TryGetProperty("trackingParams", out var btp)
+                            ? btp.GetString()
+                            : tracking;
+                        if (br.TryGetProperty("command", out var cmd) &&
+                            cmd.TryGetProperty("continuationCommand", out var bcc) &&
+                            bcc.TryGetProperty("token", out var btok))
+                            return (btok.GetString(), buttonTracking);
+                        if (br.TryGetProperty("serviceEndpoint", out var sep) &&
+                            sep.TryGetProperty("continuationCommand", out var scc) &&
+                            scc.TryGetProperty("token", out var stok))
+                            return (stok.GetString(), buttonTracking);
+                    }
+                    else if (button.TryGetProperty("buttonViewModel", out var bvm) &&
+                             bvm.TryGetProperty("onTap", out var onTap))
+                    {
+                        var cmdTarget = onTap.TryGetProperty("innertubeCommand", out var itc) ? itc : onTap;
+                        if (cmdTarget.TryGetProperty("continuationCommand", out var vmcc) &&
+                            vmcc.TryGetProperty("token", out var vmtok))
+                            return (vmtok.GetString(), tracking);
+                    }
+                }
             }
 
             if (element.TryGetProperty("continuationEndpoint", out var cep) &&
