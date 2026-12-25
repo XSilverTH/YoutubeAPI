@@ -83,7 +83,7 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
             ParseCommentRepliesResponse(doc.RootElement, continuation.Target, continuation.Endpoint));
     }
 
-    public async Task<string> TranslateAsync(
+    public Task<string> TranslateAsync(
         CommentId commentId,
         string text,
         string? targetLanguage,
@@ -95,13 +95,39 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
             ? session.Options.Language
             : targetLanguage.Trim();
         var action = BuildTranslateActionToken(commentId.Value, text, dstLang);
+        return TranslateAsync(action, cancellationToken);
+    }
+
+    public Task<string> TranslateAsync(
+        Comment comment,
+        string? targetLanguage,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(comment);
+
+        var serverAction = comment.Actions.Value.Translate;
+        if (!string.IsNullOrWhiteSpace(serverAction) &&
+            (string.IsNullOrWhiteSpace(targetLanguage) ||
+             string.Equals(targetLanguage.Trim(), session.Options.Language, StringComparison.OrdinalIgnoreCase)))
+        {
+            return TranslateAsync(serverAction, cancellationToken);
+        }
+
+        return TranslateAsync(comment.Id, comment.Text, targetLanguage, cancellationToken);
+    }
+
+    private async Task<string> TranslateAsync(
+        string translateAction,
+        CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(translateAction);
 
         using var doc = await session.PostInnerTubeAsync(
             "comment/perform_comment_action",
             writer =>
             {
                 writer.WriteStartArray("actions");
-                writer.WriteStringValue(action);
+                writer.WriteStringValue(translateAction);
                 writer.WriteEndArray();
             },
             cancellationToken: cancellationToken).ConfigureAwait(false);
@@ -899,6 +925,11 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
 
         var (updateAction, deleteAction) = ExtractManagementActions(cr.GetPropertyOrDefault("actionMenu"));
         var replyAction = ab.ValueKind == JsonValueKind.Object ? ExtractCreateReplyParams(ab) : null;
+        var isTranslationAvailable = cr.TryGetProperty("isTranslationAvailable", out var ita) &&
+                                     ita.ValueKind == JsonValueKind.True;
+        var translateAction = cr.TryGetProperty("translateButton", out var translateButton)
+            ? ExtractTranslateButtonAction(translateButton)
+            : null;
 
         return new Comment(
             commentId,
@@ -911,7 +942,27 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
             isHearted,
             isEdited,
             isLiked,
-            new CommentActions(likeAction, unlikeAction, updateAction, deleteAction, replyAction));
+            new CommentActions(likeAction, unlikeAction, updateAction, deleteAction, replyAction, translateAction),
+            isTranslationAvailable);
+    }
+
+    private static string? ExtractTranslateButtonAction(JsonElement translateButton)
+    {
+        if (translateButton.ValueKind != JsonValueKind.Object)
+            return null;
+
+        var direct = ExtractPerformCommentAction(translateButton);
+        if (!string.IsNullOrEmpty(direct))
+            return direct;
+
+        if (translateButton.TryGetProperty("buttonRenderer", out var br))
+            return ExtractPerformCommentAction(br.GetPropertyOrDefault("serviceEndpoint"))
+                   ?? ExtractPerformCommentAction(br.GetPropertyOrDefault("command"));
+
+        if (translateButton.TryGetProperty("toggleButtonRenderer", out var tbr))
+            return ExtractPerformCommentAction(tbr.GetPropertyOrDefault("defaultServiceEndpoint"));
+
+        return null;
     }
 
     private static string? ExtractPerformCommentAction(JsonElement endpoint)
@@ -1094,6 +1145,16 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
 
         replyAction ??= ExtractCreateReplyParams(entity);
 
+        var isTranslationAvailable = entity.TryGetProperty("isTranslationAvailable", out var ita) &&
+                                     ita.ValueKind == JsonValueKind.True;
+        string? translateAction = null;
+        if (entity.TryGetProperty("translateData", out var translateData) &&
+            translateData.ValueKind == JsonValueKind.Object &&
+            translateData.TryGetProperty("translateComment", out var translateComment))
+        {
+            translateAction = ExtractPerformCommentAction(translateComment);
+        }
+
         return new Comment(
             commentId,
             author,
@@ -1105,7 +1166,8 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
             isHearted,
             isEdited,
             isLiked,
-            new CommentActions(likeAction, unlikeAction, updateAction, deleteAction, replyAction))
+            new CommentActions(likeAction, unlikeAction, updateAction, deleteAction, replyAction, translateAction),
+            isTranslationAvailable)
         {
             Gif = gif
         };

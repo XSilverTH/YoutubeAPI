@@ -119,6 +119,8 @@ internal interface IYouTubeCommentsHandler
     Task<string> TranslateAsync(CommentId commentId, string text, string? targetLanguage,
         CancellationToken cancellationToken);
 
+    Task<string> TranslateAsync(Comment comment, string? targetLanguage, CancellationToken cancellationToken);
+
     Task PerformActionAsync(string action, CancellationToken cancellationToken);
 
     Task<Comment> CreateCommentAsync(VideoId videoId, string text, CancellationToken cancellationToken);

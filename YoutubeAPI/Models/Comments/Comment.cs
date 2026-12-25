@@ -23,7 +23,8 @@ public sealed record Comment(
     bool CanReply = false,
     bool CanEdit = false,
     bool CanDelete = false,
-    bool CanLike = false)
+    bool CanLike = false,
+    bool CanTranslate = false)
 {
     [JsonIgnore]
     internal ModelState<CommentActions> Actions { get; init; }
@@ -62,12 +63,14 @@ public sealed record Comment(
         bool isHearted,
         bool isEdited,
         bool isLiked,
-        CommentActions actions)
+        CommentActions actions,
+        bool isTranslationAvailable = false)
         : this(id, author, text, publishedText, publishedAt, likeCount, isPinned, isHearted, isEdited, isLiked,
             !string.IsNullOrWhiteSpace(actions.Reply),
             !string.IsNullOrWhiteSpace(actions.Edit),
             !string.IsNullOrWhiteSpace(actions.Delete),
-            !string.IsNullOrWhiteSpace(isLiked ? actions.Unlike : actions.Like))
+            !string.IsNullOrWhiteSpace(isLiked ? actions.Unlike : actions.Like),
+            isTranslationAvailable || !string.IsNullOrWhiteSpace(actions.Translate))
     {
         Actions = new ModelState<CommentActions>(actions);
     }
@@ -98,4 +101,5 @@ internal readonly record struct CommentActions(
     string? Unlike,
     string? Edit,
     string? Delete,
-    string? Reply);
+    string? Reply,
+    string? Translate = null);
