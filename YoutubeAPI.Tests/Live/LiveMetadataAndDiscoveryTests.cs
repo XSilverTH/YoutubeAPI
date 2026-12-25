@@ -318,17 +318,20 @@ public sealed class LiveMetadataAndDiscoveryTests
         Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(1800000000), upcoming.ScheduledStartTime);
     }
 
-    [Fact]
-    public async Task ChannelLiveTabActiveStreamsAndContinuationWorkEndToEnd()
+    [Theory]
+    [InlineData("Live", "{}")]
+    [InlineData("En direct", """{"commandMetadata":{"webCommandMetadata":{"url":"/@LofiGirl/streams"}}}""")]
+    public async Task ChannelLiveTabActiveStreamsAndContinuationWorkEndToEnd(string tabTitle, string tabEndpoint)
     {
-        var liveTabJson = """
+        var liveTabJson = $$"""
             {
               "contents": {
                 "twoColumnBrowseResultsRenderer": {
                   "tabs": [
                     {
                       "tabRenderer": {
-                        "title": "Live",
+                        "title": "{{tabTitle}}",
+                        "endpoint": {{tabEndpoint}},
                         "selected": true,
                         "content": {
                           "richGridRenderer": {

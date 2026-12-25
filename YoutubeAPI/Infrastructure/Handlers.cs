@@ -50,6 +50,9 @@ internal interface IYouTubeChannelsHandler
 {
     Task<Channel> GetAsync(ChannelReference channel, CancellationToken cancellationToken);
 
+    Task<IReadOnlyList<FeaturedChannel>> GetFeaturedChannelsAsync(ChannelReference channel,
+        CancellationToken cancellationToken);
+
     Task<Page<VideoSummary, ChannelVideosContinuation>> GetVideosPageAsync(ChannelReference channel,
         ChannelVideoSort sort, CancellationToken cancellationToken);
 

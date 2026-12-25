@@ -12,7 +12,7 @@ using YoutubeAPI.Models.Videos;
 
 namespace YoutubeAPI.Infrastructure;
 
-internal sealed class ChannelsHandler(
+internal sealed partial class ChannelsHandler(
     InnerTubeSession session,
     IYouTubePostsHandler? postsHandler = null,
     IYouTubeVideosHandler? videosHandler = null) : IYouTubeChannelsHandler
@@ -161,11 +161,8 @@ internal sealed class ChannelsHandler(
         var root = doc.RootElement;
         TryCacheChannelFromBrowse(root, channel, resolvedChannelId);
 
-        if (!TryGetSelectedTab(root, out var selectedTab, out var selectedTitle))
-            return new Page<VideoSummary, ChannelLiveStreamsContinuation>([], null);
-
-        if (!string.IsNullOrWhiteSpace(selectedTitle) &&
-            !selectedTitle.Equals("Live", StringComparison.OrdinalIgnoreCase))
+        if (!TryGetSelectedTab(root, out var selectedTab, out var selectedTitle) ||
+            !IsLiveTab(selectedTab, selectedTitle))
         {
             return new Page<VideoSummary, ChannelLiveStreamsContinuation>([], null);
         }
@@ -297,6 +294,42 @@ internal sealed class ChannelsHandler(
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
         return ModelBinding.AttachPage(session.Owner, ParseChannelPlaylistsResponse(doc.RootElement, continuation.Channel));
+    }
+
+    public async Task<IReadOnlyList<FeaturedChannel>> GetFeaturedChannelsAsync(
+        ChannelReference channel, CancellationToken cancellationToken)
+    {
+        var channelId = await session.ResolveChannelIdAsync(channel, cancellationToken).ConfigureAwait(false);
+        using var home = await session.PostInnerTubeAsync("browse", writer =>
+        {
+            writer.WriteString("browseId", channelId.Value);
+            writer.WriteString("params", ChannelHomeParams);
+        }, cancellationToken: cancellationToken).ConfigureAwait(false);
+
+        var shelves = ParseFeaturedChannelShelves(home.RootElement, channelId);
+        if (shelves.Count == 0)
+            return [];
+
+        var channels = new List<FeaturedChannel>();
+        var seen = new HashSet<ChannelId>();
+        foreach (var shelf in shelves)
+        {
+            var items = shelf.Items;
+            if (shelf.Expanded is { } expanded)
+            {
+                // The shelf's View all panel replaces the preview with the complete list, not the next page.
+                using var panel = await session.PostInnerTubeAsync("browse",
+                    writer => writer.WriteString("continuation", expanded.Token),
+                    cancellationToken: cancellationToken).ConfigureAwait(false);
+                items = ParseFeaturedChannelPanel(panel.RootElement, expanded.TargetId);
+            }
+
+            foreach (var item in items)
+                if (seen.Add(item.Id))
+                    channels.Add(item);
+        }
+
+        return channels;
     }
 
     public Task<Page<Post, ChannelPostsContinuation>> GetPostsPageAsync(
@@ -639,6 +672,23 @@ internal sealed class ChannelsHandler(
         return false;
     }
 
+    private static bool IsLiveTab(JsonElement selectedTab, string? title)
+    {
+        var url = selectedTab.GetPropertyOrDefault("tabRenderer")
+            .GetPropertyOrDefault("endpoint")
+            .GetPropertyOrDefault("commandMetadata")
+            .GetPropertyOrDefault("webCommandMetadata")
+            .GetText("url");
+        if (url.Length == 0)
+            return string.IsNullOrWhiteSpace(title) || title.Equals("Live", StringComparison.OrdinalIgnoreCase);
+
+        var path = url.AsSpan();
+        var end = path.IndexOfAny('?', '#');
+        if (end >= 0)
+            path = path[..end];
+        return path.TrimEnd('/').EndsWith("/streams", StringComparison.OrdinalIgnoreCase);
+    }
+
     private static Page<VideoSummary, ChannelLiveStreamsContinuation> ParseChannelLiveStreamsResponse(
         JsonElement root,
         string? channelRef,
@@ -897,6 +947,8 @@ internal sealed class ChannelsHandler(
             CollectPlaylists(tabs, items, ref continuationToken, ref trackingParams);
         if (element.TryGetProperty("richGridRenderer", out var rgr))
             CollectPlaylists(rgr, items, ref continuationToken, ref trackingParams);
+        if (element.TryGetProperty("gridRenderer", out var grid))
+            CollectPlaylists(grid, items, ref continuationToken, ref trackingParams);
         if (element.TryGetProperty("sectionListRenderer", out var slr))
             CollectPlaylists(slr, items, ref continuationToken, ref trackingParams);
         if (element.TryGetProperty("itemSectionRenderer", out var isr))

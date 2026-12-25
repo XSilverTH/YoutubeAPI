@@ -13,6 +13,12 @@ public interface IChannelsClient
 {
     Task<Channel> GetAsync(ChannelReference channel, CancellationToken cancellationToken = default);
     Task<Channel> GetAsync(string channel, CancellationToken cancellationToken = default);
+    /// <summary>Gets the channels the creator features on their channel Home tab.</summary>
+    Task<IReadOnlyList<FeaturedChannel>> GetFeaturedChannelsAsync(
+        ChannelReference channel, CancellationToken cancellationToken = default);
+    /// <inheritdoc cref="GetFeaturedChannelsAsync(ChannelReference, CancellationToken)"/>
+    Task<IReadOnlyList<FeaturedChannel>> GetFeaturedChannelsAsync(
+        string channel, CancellationToken cancellationToken = default);
     Task<Page<VideoSummary, ChannelVideosContinuation>> GetVideosPageAsync(
         ChannelReference channel, ChannelVideoSort sort = ChannelVideoSort.Newest,
         CancellationToken cancellationToken = default);
@@ -92,6 +98,14 @@ public sealed class YouTubeChannelsClient : IChannelsClient
 
     public Task<Channel> GetAsync(string channel, CancellationToken cancellationToken = default) =>
         GetAsync(new ChannelReference(channel), cancellationToken);
+
+    public Task<IReadOnlyList<FeaturedChannel>> GetFeaturedChannelsAsync(
+        ChannelReference channel, CancellationToken cancellationToken = default) =>
+        _handler.GetFeaturedChannelsAsync(channel, cancellationToken);
+
+    public Task<IReadOnlyList<FeaturedChannel>> GetFeaturedChannelsAsync(
+        string channel, CancellationToken cancellationToken = default) =>
+        GetFeaturedChannelsAsync(new ChannelReference(channel), cancellationToken);
 
     public Task<Page<VideoSummary, ChannelVideosContinuation>> GetVideosPageAsync(
         ChannelReference channel, ChannelVideoSort sort = ChannelVideoSort.Newest,

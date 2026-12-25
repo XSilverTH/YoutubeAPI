@@ -456,7 +456,9 @@ internal sealed class SearchHandler(InnerTubeSession session) : IYouTubeSearchHa
             !contentType.Contains("PODCAST", StringComparison.OrdinalIgnoreCase) &&
             !contentType.Contains("COURSE", StringComparison.OrdinalIgnoreCase) &&
             !contentType.Contains("MIX", StringComparison.OrdinalIgnoreCase) &&
-            !contentType.Contains("RADIO", StringComparison.OrdinalIgnoreCase))
+            !contentType.Contains("RADIO", StringComparison.OrdinalIgnoreCase) &&
+            !(contentType.Equals("LOCKUP_CONTENT_TYPE_SHOW", StringComparison.OrdinalIgnoreCase) &&
+              HasMatchingPlaylistEndpoint(lockup, contentId)))
             return null;
 
         if (string.IsNullOrEmpty(contentId) || !PlaylistId.TryParse(contentId, out var playlistId))
@@ -476,6 +478,17 @@ internal sealed class SearchHandler(InnerTubeSession session) : IYouTubeSearchHa
             LastUpdatedText = lastUpdatedText
         };
         return new PlaylistSearchResult(playlist);
+    }
+
+    private static bool HasMatchingPlaylistEndpoint(JsonElement lockup, string? contentId)
+    {
+        var browseId = lockup.GetPropertyOrDefault("rendererContext")
+            .GetPropertyOrDefault("commandContext").GetPropertyOrDefault("onTap")
+            .GetPropertyOrDefault("innertubeCommand").GetPropertyOrDefault("browseEndpoint")
+            .GetPropertyOrDefault("browseId");
+        return !string.IsNullOrEmpty(contentId) && browseId.ValueKind == JsonValueKind.String &&
+               browseId.GetString() is { } id && id.StartsWith("VL", StringComparison.Ordinal) &&
+               id.AsSpan(2).SequenceEqual(contentId);
     }
 
     private static (ChannelSummary? Author, int? ItemCount, PlaylistKind Kind, PlaylistPrivacy? Privacy, string? LastUpdatedText)

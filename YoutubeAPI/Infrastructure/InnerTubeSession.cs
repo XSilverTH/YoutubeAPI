@@ -601,9 +601,12 @@ internal sealed partial class InnerTubeSession : IDisposable
     [GeneratedRegex(@"\bytInitialPlayerResponse\s*=\s*(\{)", RegexOptions.CultureInvariant)]
     private static partial Regex InitialPlayerResponseRegex();
 
-    private static JsonDocument? ParseWatchPlayerDocument(string html)
+    private static JsonDocument? ParseWatchPlayerDocument(string html) =>
+        ParseEmbeddedObject(html, InitialPlayerResponseRegex(), "watch page player response");
+
+    private static JsonDocument? ParseEmbeddedObject(string html, Regex pattern, string source)
     {
-        var match = InitialPlayerResponseRegex().Match(html);
+        var match = pattern.Match(html);
         if (!match.Success) return null;
 
         var start = match.Groups[1].Index;
@@ -618,10 +621,10 @@ internal sealed partial class InnerTubeSession : IDisposable
             else if (!quoted && ch == '}' && --depth == 0)
             {
                 try { return JsonDocument.Parse(html.AsMemory(start, i - start + 1)); }
-                catch (JsonException ex) { throw new YouTubeProtocolException("The watch page player response was malformed.", ex); }
+                catch (JsonException ex) { throw new YouTubeProtocolException($"The {source} was malformed.", ex); }
             }
         }
-        throw new YouTubeProtocolException("The watch page player response was incomplete.");
+        throw new YouTubeProtocolException($"The {source} was incomplete.");
     }
 
     public Task<JsonDocument> GetFreshVideoNextDocumentAsync(VideoId videoId, CancellationToken cancellationToken)
@@ -1411,9 +1414,13 @@ internal sealed partial class InnerTubeSession : IDisposable
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex QuerySecretRegex();
 
-    [GeneratedRegex("\"(?:channelId|externalId)\"\\s*:\\s*\"(?<id>UC[A-Za-z0-9_-]{22})\"",
-        RegexOptions.CultureInvariant)]
-    private static partial Regex ChannelIdRegex();
+    [GeneratedRegex(
+        """<link\b(?=[^>]*\srel\s*=\s*["']canonical["'])(?=[^>]*\shref\s*=\s*["']https://(?:www\.)?youtube\.com/channel/(?<id>UC[A-Za-z0-9_-]{22})/?["'])""",
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex CanonicalChannelIdRegex();
+
+    [GeneratedRegex("""\bvar\s+ytInitialData\s*=\s*(\{)""", RegexOptions.CultureInvariant)]
+    private static partial Regex ChannelInitialDataRegex();
 
     public Task<ChannelId> ResolveChannelIdAsync(ChannelReference reference, CancellationToken cancellationToken)
     {
@@ -1512,11 +1519,17 @@ internal sealed partial class InnerTubeSession : IDisposable
             throw new ResourceNotFoundException($"Channel '{reference.Value}' could not be resolved.");
 
         var html = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-        var match = ChannelIdRegex().Match(html);
-        if (!match.Success || !ChannelId.TryParse(match.Groups["id"].Value, out var resolved))
-            throw new ResourceNotFoundException($"Channel '{reference.Value}' could not be resolved.");
+        var canonical = CanonicalChannelIdRegex().Match(html);
+        if (canonical.Success && ChannelId.TryParse(canonical.Groups["id"].Value, out var resolved))
+            return resolved;
 
-        return resolved;
+        using var data = ParseEmbeddedObject(html, ChannelInitialDataRegex(), "channel page data");
+        var metadata = data?.RootElement.GetPropertyOrDefault("metadata")
+            .GetPropertyOrDefault("channelMetadataRenderer");
+        if (metadata is { } renderer && ChannelId.TryParse(renderer.GetText("externalId"), out resolved))
+            return resolved;
+
+        throw new ResourceNotFoundException($"Channel '{reference.Value}' could not be resolved.");
     }
 
     private string BuildCookieHeader(Uri requestUri)

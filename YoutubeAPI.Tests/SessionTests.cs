@@ -332,6 +332,30 @@ public class SessionTests
             session.ResolveChannelIdAsync(ChannelReference.FromHandle("creator"), CancellationToken.None));
     }
 
+    [Theory]
+    [InlineData("""<script>var config={"channelId":"UC0000000000000000000001"};</script><link href="https://www.youtube.com/channel/UC1234567890123456789012" rel="canonical">""")]
+    [InlineData("""<script>var ytInitialData={"contents":{"channelId":"UC0000000000000000000001"},"metadata":{"channelMetadataRenderer":{"externalId":"UC1234567890123456789012"}}};</script>""")]
+    public async Task ChannelHandleResolutionUsesThePageOwnerRatherThanTheFirstChannelId(string html)
+    {
+        using var httpClient = new HttpClient(new StatusHandler(HttpStatusCode.OK, html));
+        using var session = new InnerTubeSession(new YouTubeClientOptions(), httpClient);
+
+        var id = await session.ResolveChannelIdAsync(ChannelReference.FromHandle("creator"), CancellationToken.None);
+
+        Assert.Equal("UC1234567890123456789012", id.Value);
+    }
+
+    [Fact]
+    public async Task ChannelHandleResolutionDoesNotUseAnUnrelatedChannelId()
+    {
+        using var httpClient = new HttpClient(new StatusHandler(HttpStatusCode.OK,
+            """<script>var ytInitialData={"contents":{"channelId":"UC0000000000000000000001"}};</script>"""));
+        using var session = new InnerTubeSession(new YouTubeClientOptions(), httpClient);
+
+        await Assert.ThrowsAsync<ResourceNotFoundException>(() =>
+            session.ResolveChannelIdAsync(ChannelReference.FromHandle("creator"), CancellationToken.None));
+    }
+
     [Fact]
     public async Task UnavailableChannelSortDoesNotReturnNewestVideos()
     {
@@ -800,7 +824,7 @@ public class SessionTests
                     return new HttpResponseMessage(HttpStatusCode.OK)
                     {
                         Content = new StringContent(
-                            """<html><script>var x={"channelId":"UC1234567890123456789012"};</script></html>""",
+                            """<html><link rel="canonical" href="https://www.youtube.com/channel/UC1234567890123456789012"></html>""",
                             Encoding.UTF8, "text/html")
                     };
 
