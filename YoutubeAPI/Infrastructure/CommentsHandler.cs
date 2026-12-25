@@ -83,7 +83,7 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
             ParseCommentRepliesResponse(doc.RootElement, continuation.Target, continuation.Endpoint));
     }
 
-    public async Task<string> TranslateAsync(
+    public Task<string> TranslateAsync(
         CommentId commentId,
         string text,
         string? targetLanguage,
@@ -95,13 +95,39 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
             ? session.Options.Language
             : targetLanguage.Trim();
         var action = BuildTranslateActionToken(commentId.Value, text, dstLang);
+        return TranslateAsync(action, cancellationToken);
+    }
+
+    public Task<string> TranslateAsync(
+        Comment comment,
+        string? targetLanguage,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(comment);
+
+        var serverAction = comment.Actions.Value.Translate;
+        if (!string.IsNullOrWhiteSpace(serverAction) &&
+            (string.IsNullOrWhiteSpace(targetLanguage) ||
+             string.Equals(targetLanguage.Trim(), session.Options.Language, StringComparison.OrdinalIgnoreCase)))
+        {
+            return TranslateAsync(serverAction, cancellationToken);
+        }
+
+        return TranslateAsync(comment.Id, comment.Text, targetLanguage, cancellationToken);
+    }
+
+    private async Task<string> TranslateAsync(
+        string translateAction,
+        CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(translateAction);
 
         using var doc = await session.PostInnerTubeAsync(
             "comment/perform_comment_action",
             writer =>
             {
                 writer.WriteStartArray("actions");
-                writer.WriteStringValue(action);
+                writer.WriteStringValue(translateAction);
                 writer.WriteEndArray();
             },
             cancellationToken: cancellationToken).ConfigureAwait(false);
@@ -678,7 +704,13 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
                         continue;
                     }
 
-                    if (item.TryGetProperty("commentRenderer", out var cr))
+                    if (item.TryGetProperty("commentThreadRenderer", out var nestedCtr))
+                    {
+                        var nestedThread = ParseCommentThread(nestedCtr, entityMap, endpoint);
+                        if (nestedThread != null)
+                            replies.Add(AttachThreadReplies(nestedThread));
+                    }
+                    else if (item.TryGetProperty("commentRenderer", out var cr))
                     {
                         var comment = ParseCommentFromRenderer(cr);
                         if (comment != null)
@@ -698,6 +730,17 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
             next = new CommentRepliesContinuation(continuationToken, target, trackingParams, nextEndpoint ?? endpoint);
 
         return new Page<Comment, CommentRepliesContinuation>(replies, next);
+    }
+
+    private static Comment AttachThreadReplies(CommentThread thread)
+    {
+        var count = thread.ReplyCount ?? (thread.Replies.Count > 0 ? thread.Replies.Count : null);
+        return thread.TopLevelComment with
+        {
+            ReplyCount = count,
+            Replies = thread.Replies,
+            NextReplies = thread.NextReplies
+        };
     }
 
     private static CommentThread? ParseCommentThread(
@@ -724,23 +767,51 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
         CommentRepliesContinuation? nextReplies = null;
 
         if (!ctr.TryGetProperty("replies", out var repliesWrapper) ||
-            !repliesWrapper.TryGetProperty("commentRepliesRenderer", out var crr) ||
-            !crr.TryGetProperty("contents", out var replyContents) ||
-            replyContents.ValueKind != JsonValueKind.Array)
+            !repliesWrapper.TryGetProperty("commentRepliesRenderer", out var crr))
             return new CommentThread(topLevel, replyCount, initialReplies, nextReplies);
 
-        if (replyCount is null &&
-            crr.TryGetProperty("viewReplies", out var viewReplies) &&
-            viewReplies.TryGetProperty("buttonRenderer", out var buttonRenderer) &&
-            InnerTubeElement.ParseCount(buttonRenderer.GetText("text")) is { } parsedCount)
-            replyCount = (int)Math.Clamp(parsedCount, 0, int.MaxValue);
-        foreach (var rcItem in replyContents.EnumerateArray())
+        if (replyCount is null && crr.TryGetProperty("viewReplies", out var viewReplies))
+        {
+            if (viewReplies.TryGetProperty("buttonRenderer", out var buttonRenderer) &&
+                InnerTubeElement.ParseCount(buttonRenderer.GetText("text")) is { } parsedCount)
+                replyCount = (int)Math.Clamp(parsedCount, 0, int.MaxValue);
+            else if (viewReplies.TryGetProperty("buttonViewModel", out var buttonViewModel) &&
+                     InnerTubeElement.ParseCount(buttonViewModel.GetText("title")) is { } parsedVmCount)
+                replyCount = (int)Math.Clamp(parsedVmCount, 0, int.MaxValue);
+        }
+
+        if (crr.TryGetProperty("contents", out var replyContents) && replyContents.ValueKind == JsonValueKind.Array)
+            ParseReplyContainerItems(replyContents, topLevel.Id.Value, entityMap, repliesEndpoint, initialReplies,
+                ref nextReplies);
+
+        if (crr.TryGetProperty("subThreads", out var subThreads) && subThreads.ValueKind == JsonValueKind.Array)
+            ParseReplyContainerItems(subThreads, topLevel.Id.Value, entityMap, repliesEndpoint, initialReplies,
+                ref nextReplies);
+
+        return new CommentThread(topLevel, replyCount, initialReplies, nextReplies);
+    }
+
+    private static void ParseReplyContainerItems(
+        JsonElement items,
+        string parentCommentId,
+        Dictionary<string, JsonElement> entityMap,
+        string repliesEndpoint,
+        List<Comment> initialReplies,
+        ref CommentRepliesContinuation? nextReplies)
+    {
+        foreach (var rcItem in items.EnumerateArray())
         {
             var (tok, trk) = rcItem.ExtractContinuation();
             if (!string.IsNullOrEmpty(tok))
             {
                 var replyEndpoint = ExtractContinuationEndpoint(rcItem) ?? repliesEndpoint;
-                nextReplies = new CommentRepliesContinuation(tok, topLevel.Id.Value, trk, replyEndpoint);
+                nextReplies = new CommentRepliesContinuation(tok, parentCommentId, trk, replyEndpoint);
+            }
+            else if (rcItem.TryGetProperty("commentThreadRenderer", out var nestedCtr))
+            {
+                var nestedThread = ParseCommentThread(nestedCtr, entityMap, repliesEndpoint);
+                if (nestedThread != null)
+                    initialReplies.Add(AttachThreadReplies(nestedThread));
             }
             else if (rcItem.TryGetProperty("commentRenderer", out var replyCr))
             {
@@ -755,8 +826,6 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
                     initialReplies.Add(rep);
             }
         }
-
-        return new CommentThread(topLevel, replyCount, initialReplies, nextReplies);
     }
 
     private static string? ExtractContinuationEndpoint(JsonElement element)
@@ -764,9 +833,29 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
         if (element.ValueKind != JsonValueKind.Object)
             return null;
 
-        var endpoint = element.TryGetProperty("continuationItemRenderer", out var cir)
-            ? cir.GetPropertyOrDefault("continuationEndpoint")
-            : element.GetPropertyOrDefault("continuationEndpoint");
+        JsonElement endpoint;
+        if (element.TryGetProperty("continuationItemRenderer", out var cir))
+        {
+            endpoint = cir.GetPropertyOrDefault("continuationEndpoint");
+            if (endpoint.ValueKind != JsonValueKind.Object && cir.TryGetProperty("button", out var button))
+            {
+                if (button.TryGetProperty("buttonRenderer", out var br))
+                {
+                    endpoint = br.GetPropertyOrDefault("command");
+                    if (endpoint.ValueKind != JsonValueKind.Object)
+                        endpoint = br.GetPropertyOrDefault("serviceEndpoint");
+                }
+                else if (button.TryGetProperty("buttonViewModel", out var bvm) &&
+                         bvm.TryGetProperty("onTap", out var onTap))
+                {
+                    endpoint = onTap.TryGetProperty("innertubeCommand", out var itc) ? itc : onTap;
+                }
+            }
+        }
+        else
+        {
+            endpoint = element.GetPropertyOrDefault("continuationEndpoint");
+        }
 
         var apiUrl = endpoint
             .GetPropertyOrDefault("commandMetadata")
@@ -836,6 +925,11 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
 
         var (updateAction, deleteAction) = ExtractManagementActions(cr.GetPropertyOrDefault("actionMenu"));
         var replyAction = ab.ValueKind == JsonValueKind.Object ? ExtractCreateReplyParams(ab) : null;
+        var isTranslationAvailable = cr.TryGetProperty("isTranslationAvailable", out var ita) &&
+                                     ita.ValueKind == JsonValueKind.True;
+        var translateAction = cr.TryGetProperty("translateButton", out var translateButton)
+            ? ExtractTranslateButtonAction(translateButton)
+            : null;
 
         return new Comment(
             commentId,
@@ -848,7 +942,27 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
             isHearted,
             isEdited,
             isLiked,
-            new CommentActions(likeAction, unlikeAction, updateAction, deleteAction, replyAction));
+            new CommentActions(likeAction, unlikeAction, updateAction, deleteAction, replyAction, translateAction),
+            isTranslationAvailable);
+    }
+
+    private static string? ExtractTranslateButtonAction(JsonElement translateButton)
+    {
+        if (translateButton.ValueKind != JsonValueKind.Object)
+            return null;
+
+        var direct = ExtractPerformCommentAction(translateButton);
+        if (!string.IsNullOrEmpty(direct))
+            return direct;
+
+        if (translateButton.TryGetProperty("buttonRenderer", out var br))
+            return ExtractPerformCommentAction(br.GetPropertyOrDefault("serviceEndpoint"))
+                   ?? ExtractPerformCommentAction(br.GetPropertyOrDefault("command"));
+
+        if (translateButton.TryGetProperty("toggleButtonRenderer", out var tbr))
+            return ExtractPerformCommentAction(tbr.GetPropertyOrDefault("defaultServiceEndpoint"));
+
+        return null;
     }
 
     private static string? ExtractPerformCommentAction(JsonElement endpoint)
@@ -1031,6 +1145,16 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
 
         replyAction ??= ExtractCreateReplyParams(entity);
 
+        var isTranslationAvailable = entity.TryGetProperty("isTranslationAvailable", out var ita) &&
+                                     ita.ValueKind == JsonValueKind.True;
+        string? translateAction = null;
+        if (entity.TryGetProperty("translateData", out var translateData) &&
+            translateData.ValueKind == JsonValueKind.Object &&
+            translateData.TryGetProperty("translateComment", out var translateComment))
+        {
+            translateAction = ExtractPerformCommentAction(translateComment);
+        }
+
         return new Comment(
             commentId,
             author,
@@ -1042,7 +1166,8 @@ internal sealed class CommentsHandler(InnerTubeSession session) : IYouTubeCommen
             isHearted,
             isEdited,
             isLiked,
-            new CommentActions(likeAction, unlikeAction, updateAction, deleteAction, replyAction))
+            new CommentActions(likeAction, unlikeAction, updateAction, deleteAction, replyAction, translateAction),
+            isTranslationAvailable)
         {
             Gif = gif
         };

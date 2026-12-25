@@ -1,6 +1,7 @@
 using System.Text.Json.Serialization;
 using YoutubeAPI.Infrastructure;
 using YoutubeAPI.Models.Common;
+using YoutubeAPI.Models.Continuations;
 using YoutubeAPI.Models.ValueTypes;
 
 namespace YoutubeAPI.Models.Comments;
@@ -22,7 +23,8 @@ public sealed record Comment(
     bool CanReply = false,
     bool CanEdit = false,
     bool CanDelete = false,
-    bool CanLike = false)
+    bool CanLike = false,
+    bool CanTranslate = false)
 {
     [JsonIgnore]
     internal ModelState<CommentActions> Actions { get; init; }
@@ -31,6 +33,21 @@ public sealed record Comment(
     ///     The animated image attachment, when the comment includes one.
     /// </summary>
     public Thumbnail? Gif { get; init; }
+
+    /// <summary>
+    ///     The number of nested replies to this comment, when reported by YouTube.
+    /// </summary>
+    public int? ReplyCount { get; init; }
+
+    /// <summary>
+    ///     Initial nested replies returned inline with this comment, if any.
+    /// </summary>
+    public IReadOnlyList<Comment> Replies { get; init; } = [];
+
+    /// <summary>
+    ///     Continuation token for loading nested replies to this comment, if any.
+    /// </summary>
+    public CommentRepliesContinuation? NextReplies { get; init; }
 
     [JsonIgnore]
     internal ModelState<YouTubeClient?> Owner { get; set; }
@@ -46,12 +63,14 @@ public sealed record Comment(
         bool isHearted,
         bool isEdited,
         bool isLiked,
-        CommentActions actions)
+        CommentActions actions,
+        bool isTranslationAvailable = false)
         : this(id, author, text, publishedText, publishedAt, likeCount, isPinned, isHearted, isEdited, isLiked,
             !string.IsNullOrWhiteSpace(actions.Reply),
             !string.IsNullOrWhiteSpace(actions.Edit),
             !string.IsNullOrWhiteSpace(actions.Delete),
-            !string.IsNullOrWhiteSpace(isLiked ? actions.Unlike : actions.Like))
+            !string.IsNullOrWhiteSpace(isLiked ? actions.Unlike : actions.Like),
+            isTranslationAvailable || !string.IsNullOrWhiteSpace(actions.Translate))
     {
         Actions = new ModelState<CommentActions>(actions);
     }
@@ -82,4 +101,5 @@ internal readonly record struct CommentActions(
     string? Unlike,
     string? Edit,
     string? Delete,
-    string? Reply);
+    string? Reply,
+    string? Translate = null);

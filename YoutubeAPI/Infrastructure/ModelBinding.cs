@@ -182,6 +182,7 @@ internal static class ModelBinding
                 break;
             case Comment comment:
                 comment.Owner = new ModelState<YouTubeClient?>(owner);
+                foreach (var reply in comment.Replies) Attach(owner, reply);
                 break;
             case LiveStreamManifest liveManifest:
                 liveManifest.Owner = new ModelState<YouTubeClient?>(owner);

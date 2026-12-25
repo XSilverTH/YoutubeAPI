@@ -174,7 +174,9 @@ public sealed class YouTubeCommentsClient : ICommentsClient
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(comment);
-        return TranslateAsync(comment.Id, comment.Text, targetLanguage, cancellationToken);
+        return _handler == null
+            ? throw new NotSupportedException("Comments handler is not configured.")
+            : _handler.TranslateAsync(comment, targetLanguage, cancellationToken);
     }
 
     public Task<Comment> CreateAsync(VideoId videoId, string text, CancellationToken cancellationToken = default)

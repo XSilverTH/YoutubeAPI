@@ -255,6 +255,99 @@ public class ParserTests
     }
 
     [Fact]
+    public void ParseCommentThreadsExtractsServerSideTranslationAvailabilityAndActionToken()
+    {
+        using var doc = JsonDocument.Parse("""
+            {
+              "onResponseReceivedEndpoints": [
+                {
+                  "reloadContinuationItemsCommand": {
+                    "continuationItems": [
+                      {
+                        "commentThreadRenderer": {
+                          "commentViewModel": {
+                            "commentViewModel": {
+                              "commentId": "UgxForeignComment1",
+                              "commentKey": "comment-key-1"
+                            }
+                          }
+                        }
+                      },
+                      {
+                        "commentThreadRenderer": {
+                          "commentViewModel": {
+                            "commentViewModel": {
+                              "commentId": "UgxNativeComment2",
+                              "commentKey": "comment-key-2"
+                            }
+                          }
+                        }
+                      }
+                    ]
+                  }
+                }
+              ],
+              "frameworkUpdates": {
+                "entityBatchUpdate": {
+                  "mutations": [
+                    {
+                      "entityKey": "comment-key-1",
+                      "payload": {
+                        "commentEntityPayload": {
+                          "properties": {
+                            "commentId": "UgxForeignComment1",
+                            "content": { "content": "また良い曲作りましたな" },
+                            "publishedTime": "1 day ago",
+                            "translateButtonEntityKey": "btn-key-1"
+                          },
+                          "author": { "displayName": "@foreign" },
+                          "isTranslationAvailable": true,
+                          "translateData": {
+                            "translateComment": {
+                              "innertubeCommand": {
+                                "performCommentActionEndpoint": {
+                                  "action": "server-translate-token-123"
+                                }
+                              }
+                            },
+                            "text": "Translate to English"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "entityKey": "comment-key-2",
+                      "payload": {
+                        "commentEntityPayload": {
+                          "properties": {
+                            "commentId": "UgxNativeComment2",
+                            "content": { "content": "Great video!" },
+                            "publishedTime": "1 day ago",
+                            "translateButtonEntityKey": "btn-key-2"
+                          },
+                          "author": { "displayName": "@native" }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+            """);
+
+        var page = CommentsHandler.ParseCommentThreadsResponse(doc.RootElement, "ZRtdQ81jPUQ", CommentSort.Top);
+        Assert.Equal(2, page.Items.Count);
+
+        var foreign = page.Items[0].TopLevelComment;
+        Assert.True(foreign.CanTranslate);
+        Assert.Equal("server-translate-token-123", foreign.Actions.Value.Translate);
+
+        var native = page.Items[1].TopLevelComment;
+        Assert.False(native.CanTranslate);
+        Assert.Null(native.Actions.Value.Translate);
+    }
+
+    [Fact]
     public void ExtractCreateReplyParamsFindsNestedReplyToken()
     {
         using var doc = JsonDocument.Parse("""
