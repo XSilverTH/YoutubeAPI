@@ -3,6 +3,7 @@
 - Added video storyboard manifests, timestamp-based seek previews, original sheet downloads, and ZIP archives. Metadata and original sheets do not require ffmpeg; PNG extraction does.
 - Added `ytapi video storyboards` commands and the `ytapi download --storyboards` archive sidecar.
 - Added regional Hype leaderboards, topic charts, and watch-page rank badges. Signed-in sessions can check for and send a free Hype. The CLI exposes these operations under `ytapi hype`.
+- Added `Channels.GetFeaturedChannelsAsync`, `GetFeaturedChannelsPageAsync`, and `ytapi channel featured-channels` to list featured channels from a channel's Home tab.
 
 ## Interactive video metadata
 

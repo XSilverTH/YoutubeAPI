@@ -319,6 +319,10 @@ await foreach (var post in yt.Channels.GetPostsAsync("@handle", cancellationToke
     Console.WriteLine(post.Text);
 ```
 
+Use `Channels.GetFeaturedChannelsAsync("@handle")` to enumerate the channels featured on a channel's Home tab. If the Home tab doesn't feature any channels, the sequence is empty. For manual pagination, use `GetFeaturedChannelsPageAsync` and pass `page.Next` to the same method when it isn't null.
+
+In the CLI, use `ytapi channel featured-channels @handle` for the first page or add `--all` to fetch every page. To resume from a returned token, use `ytapi channel featured-channels --continuation "$TOKEN"` without a channel argument.
+
 ## Posts
 
 Read standalone posts by ID or URL, enumerate a channel's posts, inspect polymorphic attachments (images, galleries, polls, quizzes, embedded videos/playlists, and shared posts), and read post comments and replies without needing to know YouTube's internal routing:

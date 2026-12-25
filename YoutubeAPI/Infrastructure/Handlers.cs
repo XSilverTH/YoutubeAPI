@@ -73,6 +73,12 @@ internal interface IYouTubeChannelsHandler
     Task<Page<PlaylistSummary, ChannelPlaylistsContinuation>> GetPlaylistsPageAsync(
         ChannelPlaylistsContinuation continuation, CancellationToken cancellationToken);
 
+    Task<Page<ChannelSummary, FeaturedChannelsContinuation>> GetFeaturedChannelsPageAsync(
+        ChannelReference channel, CancellationToken cancellationToken);
+
+    Task<Page<ChannelSummary, FeaturedChannelsContinuation>> GetFeaturedChannelsPageAsync(
+        FeaturedChannelsContinuation continuation, CancellationToken cancellationToken);
+
     Task<Page<Post, ChannelPostsContinuation>> GetPostsPageAsync(ChannelReference channel,
         CancellationToken cancellationToken);
 

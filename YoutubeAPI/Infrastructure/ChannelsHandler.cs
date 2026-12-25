@@ -299,6 +299,47 @@ internal sealed class ChannelsHandler(
         return ModelBinding.AttachPage(session.Owner, ParseChannelPlaylistsResponse(doc.RootElement, continuation.Channel));
     }
 
+    public async Task<Page<ChannelSummary, FeaturedChannelsContinuation>> GetFeaturedChannelsPageAsync(
+        ChannelReference channel,
+        CancellationToken cancellationToken)
+    {
+        var resolvedChannelId = await session.ResolveChannelIdAsync(channel, cancellationToken).ConfigureAwait(false);
+        using var doc = await session.PostInnerTubeAsync(
+            "browse",
+            writer => writer.WriteString("browseId", resolvedChannelId.Value),
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+
+        var parsed = FeaturedChannelsBrowseParser.ParseInitial(doc.RootElement);
+        var next = parsed.Cursors.Count == 0
+            ? null
+            : new FeaturedChannelsContinuation(resolvedChannelId.Value, parsed.Cursors);
+        return ModelBinding.AttachPage(session.Owner,
+            new Page<ChannelSummary, FeaturedChannelsContinuation>(parsed.Items, next));
+    }
+
+    public async Task<Page<ChannelSummary, FeaturedChannelsContinuation>> GetFeaturedChannelsPageAsync(
+        FeaturedChannelsContinuation continuation,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(continuation);
+
+        var cursor = continuation.Cursors[0];
+        using var doc = await session.PostInnerTubeAsync(
+            "browse",
+            writer => writer.WriteString("continuation", cursor.Token),
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+
+        var parsed = FeaturedChannelsBrowseParser.ParseContinuation(doc.RootElement, cursor.PreviewIds);
+        var cursors = new List<FeaturedChannelsContinuation.Cursor>(parsed.Cursors.Count + continuation.Cursors.Count - 1);
+        cursors.AddRange(parsed.Cursors);
+        for (var i = 1; i < continuation.Cursors.Count; i++)
+            cursors.Add(continuation.Cursors[i]);
+        var next = cursors.Count == 0 ? null : new FeaturedChannelsContinuation(continuation.Channel, cursors);
+
+        return ModelBinding.AttachPage(session.Owner,
+            new Page<ChannelSummary, FeaturedChannelsContinuation>(parsed.Items, next));
+    }
+
     public Task<Page<Post, ChannelPostsContinuation>> GetPostsPageAsync(
         ChannelReference channel,
         CancellationToken cancellationToken) =>

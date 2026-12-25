@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using YoutubeAPI.Cli;
 using Xunit;
+using YoutubeAPI.Models.Continuations;
 
 namespace YoutubeAPI.Tests.Cli;
 
@@ -103,6 +104,7 @@ public sealed class CliCommandTests
     [InlineData("search", "--limit", "2", "suggestions", "query")]
     [InlineData("search", "--kind", "video", "suggestions", "query")]
     [InlineData("account", "history", "--limit", "2", "clear", "--yes")]
+    [InlineData("channel", "featured-channels", "@creator", "--pages", "2", "--all")]
     public async Task InvalidPaginationIsRejectedOffline(params string[] args)
     {
         using var cli = new IsolatedCli();
@@ -193,6 +195,31 @@ public sealed class CliCommandTests
         var confirmed = await cli.Run(args.Concat(["--yes", "--cookies", cli.CookieSentinel]).ToArray());
         Assert.Equal(2, confirmed.ExitCode);
         Assert.Contains("Cookie file not found", confirmed.Stderr, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task FeaturedChannelsRequiresExactlyOneSourceAndOnlyResumesItsOwnTokens()
+    {
+        using var cli = new IsolatedCli();
+        const string channel = "UCBR8-60-B28hp2BmDPdntcQ";
+        var token = new FeaturedChannelsContinuation(channel, [new("next-shelf", null)]).Export();
+
+        var missing = await cli.Run("channel", "featured-channels");
+        Assert.Equal(2, missing.ExitCode);
+        Assert.Contains("Channel reference is required", missing.Stderr, StringComparison.Ordinal);
+
+        var conflicting = await cli.Run("channel", "featured-channels", channel, "--continuation", token);
+        Assert.Equal(2, conflicting.ExitCode);
+        Assert.Contains("Channel reference cannot be specified", conflicting.Stderr, StringComparison.Ordinal);
+
+        var wrongRouteToken = new ChannelPlaylistsContinuation("next-playlists", channel).Export();
+        var wrongRoute = await cli.Run("channel", "featured-channels", "--continuation", wrongRouteToken);
+        Assert.Equal(2, wrongRoute.ExitCode);
+        Assert.Contains("Invalid continuation route", wrongRoute.Stderr, StringComparison.Ordinal);
+
+        var resumed = await cli.Run("channel", "featured-channels", "--continuation", token, "--cookies", cli.CookieSentinel);
+        Assert.Equal(2, resumed.ExitCode);
+        Assert.Contains("Cookie file not found", resumed.Stderr, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
