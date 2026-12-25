@@ -296,40 +296,46 @@ internal sealed partial class ChannelsHandler(
         return ModelBinding.AttachPage(session.Owner, ParseChannelPlaylistsResponse(doc.RootElement, continuation.Channel));
     }
 
-    public async Task<IReadOnlyList<FeaturedChannel>> GetFeaturedChannelsAsync(
-        ChannelReference channel, CancellationToken cancellationToken)
+    public async Task<Page<ChannelSummary, FeaturedChannelsContinuation>> GetFeaturedChannelsPageAsync(
+        ChannelReference channel,
+        CancellationToken cancellationToken)
     {
-        var channelId = await session.ResolveChannelIdAsync(channel, cancellationToken).ConfigureAwait(false);
-        using var home = await session.PostInnerTubeAsync("browse", writer =>
+        var resolvedChannelId = await session.ResolveChannelIdAsync(channel, cancellationToken).ConfigureAwait(false);
+        using var doc = await session.PostInnerTubeAsync("browse", writer =>
         {
-            writer.WriteString("browseId", channelId.Value);
-            writer.WriteString("params", ChannelHomeParams);
+            writer.WriteString("browseId", resolvedChannelId.Value);
+            writer.WriteString("params", FeaturedChannelsBrowseParser.ChannelHomeParams);
         }, cancellationToken: cancellationToken).ConfigureAwait(false);
 
-        var shelves = ParseFeaturedChannelShelves(home.RootElement, channelId);
-        if (shelves.Count == 0)
-            return [];
+        var parsed = FeaturedChannelsBrowseParser.ParseInitial(doc.RootElement, resolvedChannelId);
+        var next = parsed.Cursors.Count == 0
+            ? null
+            : new FeaturedChannelsContinuation(resolvedChannelId.Value, parsed.Cursors);
+        return ModelBinding.AttachPage(session.Owner,
+            new Page<ChannelSummary, FeaturedChannelsContinuation>(parsed.Items, next));
+    }
 
-        var channels = new List<FeaturedChannel>();
-        var seen = new HashSet<ChannelId>();
-        foreach (var shelf in shelves)
-        {
-            var items = shelf.Items;
-            if (shelf.Expanded is { } expanded)
-            {
-                // The shelf's View all panel replaces the preview with the complete list, not the next page.
-                using var panel = await session.PostInnerTubeAsync("browse",
-                    writer => writer.WriteString("continuation", expanded.Token),
-                    cancellationToken: cancellationToken).ConfigureAwait(false);
-                items = ParseFeaturedChannelPanel(panel.RootElement, expanded.TargetId);
-            }
+    public async Task<Page<ChannelSummary, FeaturedChannelsContinuation>> GetFeaturedChannelsPageAsync(
+        FeaturedChannelsContinuation continuation,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(continuation);
 
-            foreach (var item in items)
-                if (seen.Add(item.Id))
-                    channels.Add(item);
-        }
+        var cursor = continuation.Cursors[0];
+        using var doc = await session.PostInnerTubeAsync(
+            "browse",
+            writer => writer.WriteString("continuation", cursor.Token),
+            cancellationToken: cancellationToken).ConfigureAwait(false);
 
-        return channels;
+        var parsed = FeaturedChannelsBrowseParser.ParseContinuation(doc.RootElement, cursor);
+        var cursors = new List<FeaturedChannelsContinuation.Cursor>(parsed.Cursors.Count + continuation.Cursors.Count - 1);
+        cursors.AddRange(parsed.Cursors);
+        for (var i = 1; i < continuation.Cursors.Count; i++)
+            cursors.Add(continuation.Cursors[i]);
+        var next = cursors.Count == 0 ? null : new FeaturedChannelsContinuation(continuation.Channel, cursors);
+
+        return ModelBinding.AttachPage(session.Owner,
+            new Page<ChannelSummary, FeaturedChannelsContinuation>(parsed.Items, next));
     }
 
     public Task<Page<Post, ChannelPostsContinuation>> GetPostsPageAsync(

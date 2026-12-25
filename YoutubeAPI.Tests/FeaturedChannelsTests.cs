@@ -3,6 +3,8 @@ using System.Text.Json;
 using Xunit;
 using YoutubeAPI.Exceptions;
 using YoutubeAPI.Infrastructure;
+using YoutubeAPI.Models.Channels;
+using YoutubeAPI.Models.Continuations;
 using YoutubeAPI.Models.ValueTypes;
 
 namespace YoutubeAPI.Tests;
@@ -32,7 +34,7 @@ public sealed class FeaturedChannelsTests
         """;
 
     [Fact]
-    public async Task PublicMethodExpandsTheCreatorsShelfAndReturnsChannelsInPanelOrder()
+    public async Task StreamsPreviewsAndOnlyNewRowsFromTheCreatorsExpandedPanel()
     {
         var featured = RegularShelf(ChannelCard("gridChannelRenderer", ChannelOne), expand: true);
         var otherShelf = RegularShelf(ChannelCard("gridChannelRenderer", ChannelOne));
@@ -43,7 +45,9 @@ public sealed class FeaturedChannelsTests
         using var http = new HttpClient(new FakeYouTube(home, panel));
         using var client = new YouTubeClient(http);
 
-        var channels = await client.Channels.GetFeaturedChannelsAsync(CreatorId);
+        var channels = new List<ChannelSummary>();
+        await foreach (var channel in client.Channels.GetFeaturedChannelsAsync(CreatorId))
+            channels.Add(channel);
 
         Assert.Collection(channels,
             first =>
@@ -51,7 +55,7 @@ public sealed class FeaturedChannelsTests
                 Assert.Equal(ChannelOne, first.Id.Value);
                 Assert.Equal("Creator's pick", first.Title);
                 Assert.Equal("@Featured", first.Handle);
-                Assert.Equal("1,2 M d’abonnés", first.SubscriberCountText);
+                Assert.Equal(1_200_000, first.SubscriberCount);
                 Assert.Equal($"https://www.youtube.com/channel/{ChannelOne}", first.Url.AbsoluteUri);
                 Assert.Equal("https://yt3.ggpht.com/avatar", Assert.Single(first.Thumbnails).Url.AbsoluteUri);
             },
@@ -65,10 +69,10 @@ public sealed class FeaturedChannelsTests
         var shelf = RegularShelf(item).Replace("horizontalListRenderer", "verticalListRenderer", StringComparison.Ordinal);
         using var json = JsonDocument.Parse(HomeWithSections(shelf, "singleColumnBrowseResultsRenderer"));
 
-        var result = Assert.Single(ChannelsHandler.ParseFeaturedChannelShelves(json.RootElement, ChannelId.Parse(CreatorId)));
+        var result = FeaturedChannelsBrowseParser.ParseInitial(json.RootElement, ChannelId.Parse(CreatorId));
 
         Assert.Equal(ChannelOne, Assert.Single(result.Items).Id.Value);
-        Assert.Null(result.Expanded);
+        Assert.Empty(result.Cursors);
     }
 
     [Fact]
@@ -91,13 +95,13 @@ public sealed class FeaturedChannelsTests
             """;
         using var json = JsonDocument.Parse(HomeWithSections(shelf));
 
-        var result = Assert.Single(ChannelsHandler.ParseFeaturedChannelShelves(json.RootElement, ChannelId.Parse(CreatorId)));
+        var result = FeaturedChannelsBrowseParser.ParseInitial(json.RootElement, ChannelId.Parse(CreatorId));
         var channel = Assert.Single(result.Items);
 
         Assert.Equal(ChannelTwo, channel.Id.Value);
         Assert.Equal("Our second channel", channel.Title);
         Assert.Equal("@Featured", channel.Handle);
-        Assert.Null(channel.SubscriberCountText);
+        Assert.Null(channel.SubscriberCount);
         Assert.Single(channel.Thumbnails);
     }
 
@@ -113,7 +117,8 @@ public sealed class FeaturedChannelsTests
         var home = $$"""
             {"itemSectionRenderer": {"contents": [
               {"shelfRenderer": {"title": {"simpleText": "Recommended channels"},
-                "content": {"horizontalListRenderer": {"items": [{{unrelated}}]} } } },
+                "content": {"horizontalListRenderer": {"items": [{{unrelated}}, {{ignoredContinuation}}]} } } },
+              {"gridRenderer": {"items": [{{unrelated}}]} },
               {"recommendationsShelfRenderer": {"contents": [{{unrelated}}]} },
               {{unrelated}}, {{ignoredContinuation}}
             ]} }
@@ -124,7 +129,9 @@ public sealed class FeaturedChannelsTests
             """;
         using var json = JsonDocument.Parse(HomeWithSections(home, otherTab: otherTab));
 
-        Assert.Empty(ChannelsHandler.ParseFeaturedChannelShelves(json.RootElement, ChannelId.Parse(CreatorId)));
+        var result = FeaturedChannelsBrowseParser.ParseInitial(json.RootElement, ChannelId.Parse(CreatorId));
+        Assert.Empty(result.Items);
+        Assert.Empty(result.Cursors);
     }
 
     [Fact]
@@ -134,14 +141,39 @@ public sealed class FeaturedChannelsTests
         using var wrongPanel = JsonDocument.Parse(PanelResponse(AppendPanel("unrelated-items", ChannelCard("gridChannelRenderer", Unrelated))));
 
         Assert.Throws<YouTubeProtocolException>(() =>
-            ChannelsHandler.ParseFeaturedChannelShelves(unexpectedHome.RootElement, ChannelId.Parse(CreatorId)));
-        Assert.Throws<YouTubeProtocolException>(() => ChannelsHandler.ParseFeaturedChannelPanel(wrongPanel.RootElement, "featured-items"));
+            FeaturedChannelsBrowseParser.ParseInitial(unexpectedHome.RootElement, ChannelId.Parse(CreatorId)));
+        Assert.Throws<YouTubeProtocolException>(() => FeaturedChannelsBrowseParser.ParseContinuation(
+            wrongPanel.RootElement, new("expanded-token", null, PanelTargetId: "featured-items")));
+    }
+
+    [Fact]
+    public async Task LinusTechTipsContinuationAddsTheChannelMissingFromTheHomePreview()
+    {
+        // The capture omits tracking data and replaces the live continuation tokens with fixture values.
+        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "FeaturedChannelsLinusTechTips.json");
+        using var fixture = JsonDocument.Parse(await File.ReadAllTextAsync(path));
+        using var http = new HttpClient(new FakeYouTube(fixture.RootElement.GetProperty("home").GetRawText(),
+            fixture.RootElement.GetProperty("panel").GetRawText()));
+        using var client = new YouTubeClient(http);
+
+        var preview = await client.Channels.GetFeaturedChannelsPageAsync(CreatorId);
+        Assert.Equal(12, preview.Items.Count);
+        Assert.Equal("ShortCircuit", preview.Items[0].Title);
+        Assert.DoesNotContain(preview.Items, channel => channel.Title == "exLinusDeutsch");
+
+        var next = Assert.IsType<FeaturedChannelsContinuation>(preview.Next);
+        var restored = FeaturedChannelsContinuation.Import(next.Export());
+        var expanded = await client.Channels.GetFeaturedChannelsPageAsync(restored);
+        var extra = Assert.Single(expanded.Items);
+        Assert.Equal("exLinusDeutsch", extra.Title);
+        Assert.Equal("@Linus_DE", extra.Handle);
+        Assert.Null(expanded.Next);
     }
 
     private static string ChannelCard(string renderer, string id) => $$"""
         {"{{renderer}}": {
           "channelId": "{{id}}", "thumbnail": {"thumbnails": [{"url": "//yt3.ggpht.com/avatar", "width": 88, "height": 88}]},
-          "subscriberCountText": {"simpleText": "1,2 M d’abonnés"}, "title": {"simpleText": "Creator's pick"},
+          "subscriberCountText": {"simpleText": "1.2M subscribers"}, "title": {"simpleText": "Creator's pick"},
           "navigationEndpoint": {"browseEndpoint": {"browseId": "{{id}}", "canonicalBaseUrl": "/@Featured"} }
         } }
         """;

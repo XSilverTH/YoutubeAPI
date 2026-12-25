@@ -1,0 +1,174 @@
+{
+  "home": {
+    "metadata": {
+      "channelMetadataRenderer": {
+        "externalId": "UCXuqSBlHAE6Xw-yeJA0Tunw"
+      }
+    },
+    "contents": {
+      "twoColumnBrowseResultsRenderer": {
+        "tabs": [
+          {
+            "tabRenderer": {
+              "selected": true,
+              "title": "Start",
+              "endpoint": {
+                "commandMetadata": {
+                  "webCommandMetadata": {
+                    "url": "/@LinusTechTips/featured"
+                  }
+                },
+                "browseEndpoint": {
+                  "browseId": "UCXuqSBlHAE6Xw-yeJA0Tunw",
+                  "params": "EghmZWF0dXJlZPIGBAoCMgA%3D"
+                }
+              },
+              "content": {
+                "sectionListRenderer": {
+                  "contents": [
+                    {
+                      "itemSectionRenderer": {
+                        "contents": [
+                          {
+                            "shelfRenderer": {
+                              "endpoint": {
+                                "showEngagementPanelEndpoint": {
+                                  "identifier": {
+                                    "surface": "ENGAGEMENT_PANEL_SURFACE_BROWSE"
+                                  },
+                                  "engagementPanel": {
+                                    "engagementPanelSectionListRenderer": {
+                                      "content": {
+                                        "sectionListRenderer": {
+                                          "contents": [
+                                            {
+                                              "itemSectionRenderer": {
+                                                "targetId": "preview-items",
+                                                "contents": [
+                                                  {
+                                                    "continuationItemRenderer": {
+                                                      "continuationEndpoint": {
+                                                        "continuationCommand": {
+                                                          "request": "CONTINUATION_REQUEST_TYPE_BROWSE",
+                                                          "token": "preview-token"
+                                                        }
+                                                      }
+                                                    }
+                                                  }
+                                                ]
+                                              }
+                                            }
+                                          ]
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              },
+                              "menu": {
+                                "menuRenderer": {
+                                  "topLevelButtons": [
+                                    {
+                                      "buttonRenderer": {
+                                        "navigationEndpoint": {
+                                          "showEngagementPanelEndpoint": {
+                                            "identifier": {
+                                              "surface": "ENGAGEMENT_PANEL_SURFACE_BROWSE"
+                                            },
+                                            "engagementPanel": {
+                                              "engagementPanelSectionListRenderer": {
+                                                "content": {
+                                                  "sectionListRenderer": {
+                                                    "contents": [
+                                                      {
+                                                        "itemSectionRenderer": {
+                                                          "targetId": "expanded-items",
+                                                          "contents": [
+                                                            {
+                                                              "continuationItemRenderer": {
+                                                                "continuationEndpoint": {
+                                                                  "continuationCommand": {
+                                                                    "request": "CONTINUATION_REQUEST_TYPE_BROWSE",
+                                                                    "token": "expanded-token"
+                                                                  }
+                                                                }
+                                                              }
+                                                            }
+                                                          ]
+                                                        }
+                                                      }
+                                                    ]
+                                                  }
+                                                }
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  ]
+                                }
+                              },
+                              "content": {
+                                "horizontalListRenderer": {
+                                  "items": [
+                                    {"gridChannelRenderer": {"channelId": "UCdBK94H6oZT2Q7l0-b0xmMg", "title": {"simpleText": "ShortCircuit"}, "navigationEndpoint": {"browseEndpoint": {"browseId": "UCdBK94H6oZT2Q7l0-b0xmMg", "canonicalBaseUrl": "/@ShortCircuit"}}}},
+                                    {"gridChannelRenderer": {"channelId": "UC0vBXGSyV14uvJ4hECDOl0Q", "title": {"simpleText": "Techquickie"}, "navigationEndpoint": {"browseEndpoint": {"browseId": "UC0vBXGSyV14uvJ4hECDOl0Q", "canonicalBaseUrl": "/@techquickie"}}}},
+                                    {"gridChannelRenderer": {"channelId": "UCeeFfhMcJa1kjtfZAGskOCA", "title": {"simpleText": "TechLinked"}, "navigationEndpoint": {"browseEndpoint": {"browseId": "UCeeFfhMcJa1kjtfZAGskOCA", "canonicalBaseUrl": "/@techlinked"}}}},
+                                    {"gridChannelRenderer": {"channelId": "UCHDxYLv8iovIbhrfl16CNyg", "title": {"simpleText": "GameLinked"}, "navigationEndpoint": {"browseEndpoint": {"browseId": "UCHDxYLv8iovIbhrfl16CNyg", "canonicalBaseUrl": "/@GameLinked"}}}},
+                                    {"gridChannelRenderer": {"channelId": "UCVlfe3MRSCZSeIWByrWHhkg", "title": {"simpleText": "WAN Show"}, "navigationEndpoint": {"browseEndpoint": {"browseId": "UCVlfe3MRSCZSeIWByrWHhkg", "canonicalBaseUrl": "/@WANShowYT"}}}},
+                                    {"gridChannelRenderer": {"channelId": "UCFLFc8Lpbwt4jPtY1_Ai5yA", "title": {"simpleText": "LMGClips"}, "navigationEndpoint": {"browseEndpoint": {"browseId": "UCFLFc8Lpbwt4jPtY1_Ai5yA", "canonicalBaseUrl": "/@LMGClipsYT"}}}},
+                                    {"gridChannelRenderer": {"channelId": "UCt-oJR5teQIjOAxCmIQvcgA", "title": {"simpleText": "They're Just Movies"}, "navigationEndpoint": {"browseEndpoint": {"browseId": "UCt-oJR5teQIjOAxCmIQvcgA", "canonicalBaseUrl": "/@TheyreJustMovies"}}}},
+                                    {"gridChannelRenderer": {"channelId": "UC0KfjyvabuE2J-RBC6ko2Lw", "title": {"simpleText": "Mac Address"}, "navigationEndpoint": {"browseEndpoint": {"browseId": "UC0KfjyvabuE2J-RBC6ko2Lw", "canonicalBaseUrl": "/@macaddress"}}}},
+                                    {"gridChannelRenderer": {"channelId": "UCBZiUUYeLfS5rIj4TQvgSvA", "title": {"simpleText": "Channel Super Fun"}, "navigationEndpoint": {"browseEndpoint": {"browseId": "UCBZiUUYeLfS5rIj4TQvgSvA", "canonicalBaseUrl": "/@ChannelSuperFun"}}}},
+                                    {"gridChannelRenderer": {"channelId": "UC7kB7lMNF_0drgmcCc6z3Uw", "title": {"simpleText": "exLinusPortuguês"}, "navigationEndpoint": {"browseEndpoint": {"browseId": "UC7kB7lMNF_0drgmcCc6z3Uw", "canonicalBaseUrl": "/@exlinuspt"}}}},
+                                    {"gridChannelRenderer": {"channelId": "UC-Rue3okSONOLMdCwRsglig", "title": {"simpleText": "exLinusFr"}, "navigationEndpoint": {"browseEndpoint": {"browseId": "UC-Rue3okSONOLMdCwRsglig", "canonicalBaseUrl": "/@exLinus_FR"}}}},
+                                    {"gridChannelRenderer": {"channelId": "UCYjOBtLXNluAL4kvtvXclTQ", "title": {"simpleText": "exlinusEspañol"}, "navigationEndpoint": {"browseEndpoint": {"browseId": "UCYjOBtLXNluAL4kvtvXclTQ", "canonicalBaseUrl": "/@Linus_ES"}}}}
+                                  ]
+                                }
+                              }
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  },
+  "panel": {
+    "onResponseReceivedEndpoints": [
+      {
+        "appendContinuationItemsAction": {
+          "targetId": "expanded-items",
+          "continuationItems": [
+            {
+              "gridRenderer": {
+                "items": [
+                  {"gridChannelRenderer": {"channelId": "UCdBK94H6oZT2Q7l0-b0xmMg", "title": {"simpleText": "ShortCircuit"}, "navigationEndpoint": {"browseEndpoint": {"browseId": "UCdBK94H6oZT2Q7l0-b0xmMg", "canonicalBaseUrl": "/@ShortCircuit"}}}},
+                  {"gridChannelRenderer": {"channelId": "UC0vBXGSyV14uvJ4hECDOl0Q", "title": {"simpleText": "Techquickie"}, "navigationEndpoint": {"browseEndpoint": {"browseId": "UC0vBXGSyV14uvJ4hECDOl0Q", "canonicalBaseUrl": "/@techquickie"}}}},
+                  {"gridChannelRenderer": {"channelId": "UCeeFfhMcJa1kjtfZAGskOCA", "title": {"simpleText": "TechLinked"}, "navigationEndpoint": {"browseEndpoint": {"browseId": "UCeeFfhMcJa1kjtfZAGskOCA", "canonicalBaseUrl": "/@techlinked"}}}},
+                  {"gridChannelRenderer": {"channelId": "UCHDxYLv8iovIbhrfl16CNyg", "title": {"simpleText": "GameLinked"}, "navigationEndpoint": {"browseEndpoint": {"browseId": "UCHDxYLv8iovIbhrfl16CNyg", "canonicalBaseUrl": "/@GameLinked"}}}},
+                  {"gridChannelRenderer": {"channelId": "UCVlfe3MRSCZSeIWByrWHhkg", "title": {"simpleText": "WAN Show"}, "navigationEndpoint": {"browseEndpoint": {"browseId": "UCVlfe3MRSCZSeIWByrWHhkg", "canonicalBaseUrl": "/@WANShowYT"}}}},
+                  {"gridChannelRenderer": {"channelId": "UCFLFc8Lpbwt4jPtY1_Ai5yA", "title": {"simpleText": "LMGClips"}, "navigationEndpoint": {"browseEndpoint": {"browseId": "UCFLFc8Lpbwt4jPtY1_Ai5yA", "canonicalBaseUrl": "/@LMGClipsYT"}}}},
+                  {"gridChannelRenderer": {"channelId": "UCt-oJR5teQIjOAxCmIQvcgA", "title": {"simpleText": "They're Just Movies"}, "navigationEndpoint": {"browseEndpoint": {"browseId": "UCt-oJR5teQIjOAxCmIQvcgA", "canonicalBaseUrl": "/@TheyreJustMovies"}}}},
+                  {"gridChannelRenderer": {"channelId": "UC0KfjyvabuE2J-RBC6ko2Lw", "title": {"simpleText": "Mac Address"}, "navigationEndpoint": {"browseEndpoint": {"browseId": "UC0KfjyvabuE2J-RBC6ko2Lw", "canonicalBaseUrl": "/@macaddress"}}}},
+                  {"gridChannelRenderer": {"channelId": "UCBZiUUYeLfS5rIj4TQvgSvA", "title": {"simpleText": "Channel Super Fun"}, "navigationEndpoint": {"browseEndpoint": {"browseId": "UCBZiUUYeLfS5rIj4TQvgSvA", "canonicalBaseUrl": "/@ChannelSuperFun"}}}},
+                  {"gridChannelRenderer": {"channelId": "UC7kB7lMNF_0drgmcCc6z3Uw", "title": {"simpleText": "exLinusPortuguês"}, "navigationEndpoint": {"browseEndpoint": {"browseId": "UC7kB7lMNF_0drgmcCc6z3Uw", "canonicalBaseUrl": "/@exlinuspt"}}}},
+                  {"gridChannelRenderer": {"channelId": "UC-Rue3okSONOLMdCwRsglig", "title": {"simpleText": "exLinusFr"}, "navigationEndpoint": {"browseEndpoint": {"browseId": "UC-Rue3okSONOLMdCwRsglig", "canonicalBaseUrl": "/@exLinus_FR"}}}},
+                  {"gridChannelRenderer": {"channelId": "UCYjOBtLXNluAL4kvtvXclTQ", "title": {"simpleText": "exlinusEspañol"}, "navigationEndpoint": {"browseEndpoint": {"browseId": "UCYjOBtLXNluAL4kvtvXclTQ", "canonicalBaseUrl": "/@Linus_ES"}}}},
+                  {"gridChannelRenderer": {"channelId": "UCVLymBFEnhkLzG9vcJIDNAA", "title": {"simpleText": "exLinusDeutsch"}, "navigationEndpoint": {"browseEndpoint": {"browseId": "UCVLymBFEnhkLzG9vcJIDNAA", "canonicalBaseUrl": "/@Linus_DE"}}}}
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

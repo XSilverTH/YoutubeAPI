@@ -13,12 +13,6 @@ public interface IChannelsClient
 {
     Task<Channel> GetAsync(ChannelReference channel, CancellationToken cancellationToken = default);
     Task<Channel> GetAsync(string channel, CancellationToken cancellationToken = default);
-    /// <summary>Gets the channels the creator features on their channel Home tab.</summary>
-    Task<IReadOnlyList<FeaturedChannel>> GetFeaturedChannelsAsync(
-        ChannelReference channel, CancellationToken cancellationToken = default);
-    /// <inheritdoc cref="GetFeaturedChannelsAsync(ChannelReference, CancellationToken)"/>
-    Task<IReadOnlyList<FeaturedChannel>> GetFeaturedChannelsAsync(
-        string channel, CancellationToken cancellationToken = default);
     Task<Page<VideoSummary, ChannelVideosContinuation>> GetVideosPageAsync(
         ChannelReference channel, ChannelVideoSort sort = ChannelVideoSort.Newest,
         CancellationToken cancellationToken = default);
@@ -65,6 +59,18 @@ public interface IChannelsClient
         ChannelReference channel, CancellationToken cancellationToken = default);
     IAsyncEnumerable<PlaylistSummary> GetPlaylistsAsync(
         string channel, CancellationToken cancellationToken = default);
+    /// <summary>Gets a page of channels featured on the channel's Home tab.</summary>
+    Task<Page<ChannelSummary, FeaturedChannelsContinuation>> GetFeaturedChannelsPageAsync(
+        ChannelReference channel, CancellationToken cancellationToken = default);
+    Task<Page<ChannelSummary, FeaturedChannelsContinuation>> GetFeaturedChannelsPageAsync(
+        string channel, CancellationToken cancellationToken = default);
+    Task<Page<ChannelSummary, FeaturedChannelsContinuation>> GetFeaturedChannelsPageAsync(
+        FeaturedChannelsContinuation continuation, CancellationToken cancellationToken = default);
+    /// <summary>Enumerates featured channels, fetching additional pages when available.</summary>
+    IAsyncEnumerable<ChannelSummary> GetFeaturedChannelsAsync(
+        ChannelReference channel, CancellationToken cancellationToken = default);
+    IAsyncEnumerable<ChannelSummary> GetFeaturedChannelsAsync(
+        string channel, CancellationToken cancellationToken = default);
     Task<Page<Post, ChannelPostsContinuation>> GetPostsPageAsync(
         ChannelReference channel, CancellationToken cancellationToken = default);
     Task<Page<Post, ChannelPostsContinuation>> GetPostsPageAsync(
@@ -98,14 +104,6 @@ public sealed class YouTubeChannelsClient : IChannelsClient
 
     public Task<Channel> GetAsync(string channel, CancellationToken cancellationToken = default) =>
         GetAsync(new ChannelReference(channel), cancellationToken);
-
-    public Task<IReadOnlyList<FeaturedChannel>> GetFeaturedChannelsAsync(
-        ChannelReference channel, CancellationToken cancellationToken = default) =>
-        _handler.GetFeaturedChannelsAsync(channel, cancellationToken);
-
-    public Task<IReadOnlyList<FeaturedChannel>> GetFeaturedChannelsAsync(
-        string channel, CancellationToken cancellationToken = default) =>
-        GetFeaturedChannelsAsync(new ChannelReference(channel), cancellationToken);
 
     public Task<Page<VideoSummary, ChannelVideosContinuation>> GetVideosPageAsync(
         ChannelReference channel, ChannelVideoSort sort = ChannelVideoSort.Newest,
@@ -195,6 +193,29 @@ public sealed class YouTubeChannelsClient : IChannelsClient
     public IAsyncEnumerable<PlaylistSummary> GetPlaylistsAsync(
         string channel, CancellationToken cancellationToken = default) =>
         GetPlaylistsAsync(new ChannelReference(channel), cancellationToken);
+
+    public Task<Page<ChannelSummary, FeaturedChannelsContinuation>> GetFeaturedChannelsPageAsync(
+        ChannelReference channel, CancellationToken cancellationToken = default) =>
+        _handler.GetFeaturedChannelsPageAsync(channel, cancellationToken);
+
+    public Task<Page<ChannelSummary, FeaturedChannelsContinuation>> GetFeaturedChannelsPageAsync(
+        string channel, CancellationToken cancellationToken = default) =>
+        GetFeaturedChannelsPageAsync(new ChannelReference(channel), cancellationToken);
+
+    public Task<Page<ChannelSummary, FeaturedChannelsContinuation>> GetFeaturedChannelsPageAsync(
+        FeaturedChannelsContinuation continuation, CancellationToken cancellationToken = default) =>
+        _handler.GetFeaturedChannelsPageAsync(continuation, cancellationToken);
+
+    public IAsyncEnumerable<ChannelSummary> GetFeaturedChannelsAsync(
+        ChannelReference channel, CancellationToken cancellationToken = default) =>
+        PageItems.Stream<ChannelSummary, FeaturedChannelsContinuation>(
+            token => _handler.GetFeaturedChannelsPageAsync(channel, token),
+            (continuation, token) => _handler.GetFeaturedChannelsPageAsync(continuation, token),
+            cancellationToken);
+
+    public IAsyncEnumerable<ChannelSummary> GetFeaturedChannelsAsync(
+        string channel, CancellationToken cancellationToken = default) =>
+        GetFeaturedChannelsAsync(new ChannelReference(channel), cancellationToken);
 
     public Task<Page<Post, ChannelPostsContinuation>> GetPostsPageAsync(
         ChannelReference channel, CancellationToken cancellationToken = default) =>
